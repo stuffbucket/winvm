@@ -5,8 +5,98 @@ import { setGuestScale, setGuestSize } from "@winvm/core/guestdisplay"
 import { pathsFor, readMeta } from "@winvm/core/paths"
 import { passwordFor, vncPort } from "@winvm/core/vnc"
 
-const BUCKET_MS = 100
-const QUIET_MS = 1000
+const MILLISECONDS_PER_SECOND = 1000
+const BUCKETS_PER_SECOND = 10
+const BUCKET_MS = MILLISECONDS_PER_SECOND / BUCKETS_PER_SECOND
+const QUIET_MS = MILLISECONDS_PER_SECOND
+const VNC_READY_MS = 1.5 * MILLISECONDS_PER_SECOND
+const LONGEST_REPAINT_MS = 15 * MILLISECONDS_PER_SECOND
+const AREA_DECIMALS = 2
+const SCREEN_COUNT_DECIMALS = 1
+const USAGE_EXIT_CODE = 2
+
+const RFB = {
+  versionBytes: 12,
+  securityTypesCountBytes: 1,
+  securityNone: 1,
+  securityVnc: 2,
+  authenticationChallengeBytes: 16,
+  authenticationResultBytes: 4,
+  authenticationOk: 0,
+  sharedClient: 1,
+  serverInitBytes: 24,
+  serverWidthOffset: 0,
+  serverHeightOffset: 2,
+  serverBitsPerPixelOffset: 4,
+  serverNameLengthOffset: 20,
+  bitsPerByte: 8,
+  defaultBitsPerPixel: 32,
+  setEncodings: 2,
+  setEncodingsHeaderBytes: 4,
+  encodingBytes: 4,
+  encodingCountOffset: 2,
+  framebufferUpdateRequest: 3,
+  updateRequestBytes: 10,
+  updateRequestIncrementalOffset: 1,
+  updateRequestWidthOffset: 6,
+  updateRequestHeightOffset: 8,
+  framebufferUpdate: 0,
+  framebufferUpdateHeaderBytes: 3,
+  rectangleCountOffset: 1,
+  rectangleHeaderBytes: 12,
+  rectangleWidthOffset: 4,
+  rectangleHeightOffset: 6,
+  rectangleEncodingOffset: 8,
+  rawEncoding: 0,
+  desktopSizeEncoding: -223,
+  extendedDesktopSizeEncoding: -308,
+  extendedLayoutHeaderBytes: 4,
+  screenCountOffset: 0,
+  screenLayoutBytes: 16,
+  screenIdOffset: 0,
+  screenFlagsOffset: 12,
+  setColorMapEntries: 1,
+  colorMapHeaderBytes: 5,
+  colorMapCountOffset: 3,
+  colorMapEntryBytes: 6,
+  bell: 2,
+  serverCutText: 3,
+  cutTextHeaderBytes: 7,
+  cutTextLengthOffset: 3,
+} as const
+
+const MEASURED_ENCODINGS = [
+  RFB.rawEncoding,
+  RFB.desktopSizeEncoding,
+  RFB.extendedDesktopSizeEncoding,
+] as const
+
+function setEncodingsMessage(encodings: readonly number[]): Buffer {
+  const message = Buffer.alloc(
+    RFB.setEncodingsHeaderBytes + RFB.encodingBytes * encodings.length,
+  )
+  message[0] = RFB.setEncodings
+  message.writeUInt16BE(encodings.length, RFB.encodingCountOffset)
+  for (const [index, encoding] of encodings.entries())
+    message.writeInt32BE(
+      encoding,
+      RFB.setEncodingsHeaderBytes + RFB.encodingBytes * index,
+    )
+  return message
+}
+
+function updateRequest(
+  width: number,
+  height: number,
+  incremental: boolean,
+): Buffer {
+  const message = Buffer.alloc(RFB.updateRequestBytes)
+  message[0] = RFB.framebufferUpdateRequest
+  message[RFB.updateRequestIncrementalOffset] = incremental ? 1 : 0
+  message.writeUInt16BE(width, RFB.updateRequestWidthOffset)
+  message.writeUInt16BE(height, RFB.updateRequestHeightOffset)
+  return message
+}
 
 interface Bucket {
   readonly at: number
@@ -21,7 +111,7 @@ class Watcher {
   private failed: Error | null = null
   width = 0
   height = 0
-  private bpp = 4
+  private bytesPerPixel = RFB.defaultBitsPerPixel / RFB.bitsPerByte
   private screenId = 0
   private screenFlags = 0
   private started = performance.now()
@@ -50,38 +140,33 @@ class Watcher {
   }
 
   async open(password: string | null): Promise<void> {
-    await this.need(12)
+    await this.need(RFB.versionBytes)
     this.sock.write("RFB 003.008\n")
-    const types = [...(await this.need((await this.need(1))[0] ?? 0))]
-    if (types.includes(2) && password !== null) {
-      this.sock.write(Buffer.from([2]))
-      this.sock.write(vncAuthResponse(password, await this.need(16)))
-    } else this.sock.write(Buffer.from([1]))
-    if ((await this.need(4)).readUInt32BE(0) !== 0)
+    const count = (await this.need(RFB.securityTypesCountBytes))[0] ?? 0
+    const types = [...(await this.need(count))]
+    if (types.includes(RFB.securityVnc) && password !== null) {
+      this.sock.write(Buffer.from([RFB.securityVnc]))
+      const challenge = await this.need(RFB.authenticationChallengeBytes)
+      this.sock.write(vncAuthResponse(password, challenge))
+    } else this.sock.write(Buffer.from([RFB.securityNone]))
+    const authentication = await this.need(RFB.authenticationResultBytes)
+    if (authentication.readUInt32BE(0) !== RFB.authenticationOk)
       throw new Error("VNC auth failed")
-    this.sock.write(Buffer.from([1]))
-    const init = await this.need(24)
-    this.width = init.readUInt16BE(0)
-    this.height = init.readUInt16BE(2)
-    this.bpp = (init[4] ?? 32) / 8
-    await this.need(init.readUInt32BE(20))
-    const enc = Buffer.alloc(4 + 4 * 3)
-    enc[0] = 2
-    enc.writeUInt16BE(3, 2)
-    for (const [i, e] of [0, -223, -308].entries())
-      enc.writeInt32BE(e, 4 + 4 * i)
-    this.sock.write(enc)
+    this.sock.write(Buffer.from([RFB.sharedClient]))
+    const init = await this.need(RFB.serverInitBytes)
+    this.width = init.readUInt16BE(RFB.serverWidthOffset)
+    this.height = init.readUInt16BE(RFB.serverHeightOffset)
+    this.bytesPerPixel =
+      (init[RFB.serverBitsPerPixelOffset] ?? RFB.defaultBitsPerPixel) /
+      RFB.bitsPerByte
+    await this.need(init.readUInt32BE(RFB.serverNameLengthOffset))
+    this.sock.write(setEncodingsMessage(MEASURED_ENCODINGS))
     this.ask(false)
     void this.read()
   }
 
   private ask(incremental: boolean): void {
-    const m = Buffer.alloc(10)
-    m[0] = 3
-    m[1] = incremental ? 1 : 0
-    m.writeUInt16BE(this.width, 6)
-    m.writeUInt16BE(this.height, 8)
-    this.sock.write(m)
+    this.sock.write(updateRequest(this.width, this.height, incremental))
   }
 
   private bucket(): Bucket {
@@ -110,38 +195,52 @@ class Watcher {
     try {
       for (;;) {
         const type = (await this.need(1))[0]
-        if (type === 0) {
-          const n = (await this.need(3)).readUInt16BE(1)
-          for (let i = 0; i < n; i += 1) {
-            const r = await this.need(12)
-            const w = r.readUInt16BE(4)
-            const h = r.readUInt16BE(6)
-            const e = r.readInt32BE(8)
-            if (e === 0) {
-              await this.need(w * h * this.bpp)
-              this.bucket().area += w * h
-            } else if (e === -223 || e === -308) {
-              if (e === -308) {
-                const screens = (await this.need(4))[0] ?? 0
-                const layout = await this.need(16 * screens)
+        if (type === RFB.framebufferUpdate) {
+          const header = await this.need(RFB.framebufferUpdateHeaderBytes)
+          const rectangles = header.readUInt16BE(RFB.rectangleCountOffset)
+          for (let i = 0; i < rectangles; i += 1) {
+            const rectangle = await this.need(RFB.rectangleHeaderBytes)
+            const width = rectangle.readUInt16BE(RFB.rectangleWidthOffset)
+            const height = rectangle.readUInt16BE(RFB.rectangleHeightOffset)
+            const encoding = rectangle.readInt32BE(RFB.rectangleEncodingOffset)
+            if (encoding === RFB.rawEncoding) {
+              await this.need(width * height * this.bytesPerPixel)
+              this.bucket().area += width * height
+            } else if (
+              encoding === RFB.desktopSizeEncoding ||
+              encoding === RFB.extendedDesktopSizeEncoding
+            ) {
+              if (encoding === RFB.extendedDesktopSizeEncoding) {
+                const extended = await this.need(RFB.extendedLayoutHeaderBytes)
+                const screens = extended[RFB.screenCountOffset] ?? 0
+                const layout = await this.need(RFB.screenLayoutBytes * screens)
                 if (screens > 0) {
-                  this.screenId = layout.readUInt32BE(0)
-                  this.screenFlags = layout.readUInt32BE(12)
+                  this.screenId = layout.readUInt32BE(RFB.screenIdOffset)
+                  this.screenFlags = layout.readUInt32BE(RFB.screenFlagsOffset)
                 }
               }
-              if (w > 0 && h > 0 && (w !== this.width || h !== this.height)) {
-                this.width = w
-                this.height = h
-                this.bucket().sizes.push(`${String(w)}x${String(h)}`)
+              if (
+                width > 0 &&
+                height > 0 &&
+                (width !== this.width || height !== this.height)
+              ) {
+                this.width = width
+                this.height = height
+                this.bucket().sizes.push(`${String(width)}x${String(height)}`)
               }
-            } else throw new Error(`encoding ${String(e)}`)
+            } else throw new Error(`encoding ${String(encoding)}`)
           }
           this.ask(true)
-        } else if (type === 1) {
-          await this.need(6 * (await this.need(5)).readUInt16BE(3))
-        } else if (type === 3) {
-          await this.need((await this.need(7)).readUInt32BE(3))
-        } else if (type !== 2) throw new Error(`message ${String(type)}`)
+        } else if (type === RFB.setColorMapEntries) {
+          const header = await this.need(RFB.colorMapHeaderBytes)
+          const entries = header.readUInt16BE(RFB.colorMapCountOffset)
+          await this.need(RFB.colorMapEntryBytes * entries)
+        } else if (type === RFB.serverCutText) {
+          const header = await this.need(RFB.cutTextHeaderBytes)
+          await this.need(header.readUInt32BE(RFB.cutTextLengthOffset))
+        } else if (type !== RFB.bell) {
+          throw new Error(`message ${String(type)}`)
+        }
       }
     } catch {}
   }
@@ -163,10 +262,12 @@ function report(label: string, w: Watcher, screenArea: number): void {
   const last = busy.at(-1)?.at ?? 0
   const sizes = busy.flatMap((b) => b.sizes)
   const timeline = busy
-    .map((b) => `${String(b.at)}:${(b.area / screenArea).toFixed(2)}`)
+    .map(
+      (b) => `${String(b.at)}:${(b.area / screenArea).toFixed(AREA_DECIMALS)}`,
+    )
     .join(" ")
   console.log(
-    `${label}: repainted ${(total / screenArea).toFixed(1)} screens, ` +
+    `${label}: repainted ${(total / screenArea).toFixed(SCREEN_COUNT_DECIMALS)} screens, ` +
       `last change at ${String(last)} ms, sizes ${sizes.join(" -> ") || "none"}`,
   )
   console.log(`  timeline (ms:screens) ${timeline}`)
@@ -209,7 +310,7 @@ if (name === undefined || rest.length === 0) {
   console.error(
     "usage: bun scripts/measure-display.ts <instance> [--order together|scale-first] WxH@scale ...",
   )
-  process.exit(2)
+  process.exit(USAGE_EXIT_CODE)
 }
 const orderAt = rest.indexOf("--order")
 const order = orderAt < 0 ? "together" : (rest[orderAt + 1] ?? "together")
@@ -223,13 +324,13 @@ const meta = readMeta(name)
 if (meta === null) throw new Error(`no instance ${name}`)
 const w = new Watcher(vncPort(meta.vnc))
 await w.open(passwordFor(pathsFor(name)))
-await Bun.sleep(1500)
+await Bun.sleep(VNC_READY_MS)
 for (const step of steps) {
   w.mark()
   const t0 = performance.now()
   await apply(name, w, step, order)
   const asked = performance.now() - t0
-  await quiet(w, 15_000)
+  await quiet(w, LONGEST_REPAINT_MS)
   report(
     `${String(step.width)}x${String(step.height)}@${String(step.scale)}% (${order}, request ${asked.toFixed(0)} ms)`,
     w,
