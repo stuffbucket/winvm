@@ -7,6 +7,7 @@ import { resolve } from "node:path"
 import {
   clampSize,
   drawSize,
+  guestGeometryFor,
   guestSizeFor,
   MAX_FRAMEBUFFER_BYTES,
   MAX_HEIGHT,
@@ -135,6 +136,19 @@ describe("guestSizeFor", () => {
     expect(guestSizeFor({ width: 1280, height: 800 }, 0)).toEqual({
       width: 1280,
       height: 800,
+    })
+  })
+
+  it("keeps scale in the geometry when framebuffer caps make two ratios the same size", () => {
+    expect(guestGeometryFor({ width: 2560, height: 1380 }, 1.5)).toEqual({
+      width: 3808,
+      height: 2058,
+      scale: 150,
+    })
+    expect(guestGeometryFor({ width: 2560, height: 1380 }, 2)).toEqual({
+      width: 3808,
+      height: 2058,
+      scale: 200,
     })
   })
 })

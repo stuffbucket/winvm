@@ -1,9 +1,9 @@
 import {
   drawSize,
+  guestGeometryFor,
   guestSizeFor,
   type Size,
   sameSize,
-  scaleFor,
 } from "@winvm/displayfit"
 import * as KeyboardUtil from "@winvm/novnc/core/input/util.js"
 import RFB from "@winvm/novnc/core/rfb.js"
@@ -129,7 +129,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     if (resize === null || outer === null) return
     const r = outer.getBoundingClientRect()
     resize.reset()
-    resize.want(guestSizeFor({ width: r.width, height: r.height }, dpr()))
+    resize.want(guestGeometryFor({ width: r.width, height: r.height }, dpr()))
     resize.flush()
   }
   const askAgainRef = useRef(askAgain)
@@ -372,23 +372,23 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
 
     const resize = resizable
       ? new LiveResize({
-          request: async (size) => {
+          request: async (geometry) => {
             if (!connected || closing) return
             const sizes = heldSizes.current
-            if (sizes === null || !sizes.offer(size)) return
+            if (sizes === null || !sizes.offer(geometry)) return
             RFB.messages.setDesktopSize(
               conn._sock,
-              size.width,
-              size.height,
+              geometry.width,
+              geometry.height,
               conn._screenID ?? 0,
               conn._screenFlags ?? 0,
             )
             try {
-              await guestSize.current?.(size, scaleFor(dpr()))
+              await guestSize.current?.(geometry, geometry.scale)
               sizes.took()
             } catch (error) {
               console.warn("resizing the guest failed; asking again", error)
-              sizes.missed(size)
+              sizes.missed(geometry)
             }
           },
           onPhase: (next, settled) => {
@@ -447,7 +447,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
         setRatio(dpr())
         return
       }
-      resize.want(guestSizeFor(measure(), dpr()))
+      resize.want(guestGeometryFor(measure(), dpr()))
       if (!resize.resizing) {
         setBox(measure())
         setRatio(dpr())
@@ -513,7 +513,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
       startClipboard(performance.now())
       if (resize !== null) {
         resize.reset()
-        resize.want(guestSizeFor(measure(), dpr()))
+        resize.want(guestGeometryFor(measure(), dpr()))
         resize.flush()
       }
     })

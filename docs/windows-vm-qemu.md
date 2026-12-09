@@ -621,6 +621,10 @@ as steps from the recommended scale. The recommended scale is always 100%
 here, because QEMU sends no physical size over VNC. Windows clamps it for
 small sizes (1280x800 allows 125%) and restores it when the size grows. The
 app asks for its window's size in device pixels, at DPR×100% scale.
+Framebuffer size and Windows scale are one `GuestGeometry`, sampled from the
+same DPR and deduplicated together. This matters at the framebuffer cap: two
+DPRs can clamp to the same width and height while still needing different
+Windows scales; size-only deduplication left the old scale in place.
 
 **Limits** (`displayfit.ts`), all measured:
 
