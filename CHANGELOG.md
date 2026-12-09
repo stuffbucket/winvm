@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.1.5](https://github.com/stuffbucket/winvm/compare/v0.1.4...v0.1.5) (2026-12-09)
+
+### Features
+
+* Run lifecycle commands in each VM's keeper-supervised service, with durable operation IDs, serialized and cancellable work, safe stale-service handoff, and app-close recovery ([aa073bb](https://github.com/stuffbucket/winvm/commit/aa073bb6122f45a6daaed3f30a56647b88e163b6)).
+* Fold autosave, idle stow, clock sync, and watcher handoff into the control service, with safe shutdown and drive-remount recovery ([7e8eb9e](https://github.com/stuffbucket/winvm/commit/7e8eb9e9c878c9a96421a241e66291cace7ad5af)).
+* Require the keeper for every VM while preserving upgrade recovery for VMs started by older releases; `doctor` now identifies unshielded VMs and explains how to protect them ([7b50127](https://github.com/stuffbucket/winvm/commit/7b501277b17f93a6bb9cec1249cca0fa00a2f09b)).
+* Protect checkpoints from rotation, replacement, destroy, and prune. Removing a protected checkpoint now requires an explicit force option ([84eccda](https://github.com/stuffbucket/winvm/commit/84eccda07bd23b9a58b53e7bd924e5715c8788c0)).
+* Refresh the viewer with a full-screen checkpoint canvas, draggable cards and sections, editable details, restore and Finder actions, native Machine and View menus, Settings, machine notes, help, and host resource meters. Input routing, keep-awake, and diagnostics are also expanded ([68fc27c](https://github.com/stuffbucket/winvm/commit/68fc27cf85239bb0014977b3d705f93af0615353)).
+* Add a custom About window and `winvm version --json` output for the app version, build identity, CLI installation, VM count, and pinned runtime ([0f972aa](https://github.com/stuffbucket/winvm/commit/0f972aae7cf75f42f994cc11256730f57831d213), [6c7f649](https://github.com/stuffbucket/winvm/commit/6c7f649697348a58c941d2dccbb50bb5816bb43a), [57c6d14](https://github.com/stuffbucket/winvm/commit/57c6d14a0e01bee43e94339bd8a4f473583d43ba), [e18041c](https://github.com/stuffbucket/winvm/commit/e18041c51ebb5debf0a5d5d78b430784fdfa58f9), [ba3d02f](https://github.com/stuffbucket/winvm/commit/ba3d02fb86d3506d1386f9ef0bcc9ad888857de4)).
+* Send supported macOS system shortcuts to Windows through a Quartz event tap. The app asks for Accessibility permission and releases every captured key when capture ends ([7564054](https://github.com/stuffbucket/winvm/commit/75640544c944ed162b3c2b158bd2c1e9a87c5316), [36c8568](https://github.com/stuffbucket/winvm/commit/36c8568efceec12728587d208305a7c645a26438), [446302c](https://github.com/stuffbucket/winvm/commit/446302c3214ee1b36b9a6e8db26a94bcf57456de)).
+* Show exact normalized guest geometry during live resize and add exact guest screen-size presets to View > Screen Size ([896aada](https://github.com/stuffbucket/winvm/commit/896aada86676507986e07a478cdf4f99b0f96ff8)).
+
+### Bug fixes
+
+* Report remount outcomes correctly, stop remounting when macOS begins shutting down, and explain waits for an autosave or idle stow already in progress ([0f05e86](https://github.com/stuffbucket/winvm/commit/0f05e868f05dbbbfe1be2fda44eca14224fce121)).
+* Make guest-to-Mac and Mac-to-guest transfers atomic, harden recursive copies, and preserve clipboard ordering; the guest agent is now v14 so older guests receive the transfer and supervisor fixes ([b6b529e](https://github.com/stuffbucket/winvm/commit/b6b529ede3e1a8109aa9999feab0d1d18902c063), [c54f846](https://github.com/stuffbucket/winvm/commit/c54f8467e9c77e26e43bf919c88a8c8a307e3253), [8c464a8](https://github.com/stuffbucket/winvm/commit/8c464a81eae3f1a352eb840acf45f4a1045ece33)).
+* Let CLI-only and source installs download the signed v0.1.4 keeper instead of reporting that no keeper is installed ([e9e87f2](https://github.com/stuffbucket/winvm/commit/e9e87f2cf7b3dc088eee69a653a4f03647dbe090)).
+* Fix long-running VMs so an open viewer no longer blocks idle saves, short host sleeps trigger timely clock checks, failed clock syncs retry, logs rotate while running, and stale guest agents are reported ([6ce1396](https://github.com/stuffbucket/winvm/commit/6ce139667e549359a816372b179c0939a8d4a878), [05bfef2](https://github.com/stuffbucket/winvm/commit/05bfef28b13a992ec77e5b84a38501081796ed82)).
+* Switch machines without flashing the overview or painting the desktop tile by tile, and hold a stable frame through resize until its replacement arrives ([203ac83](https://github.com/stuffbucket/winvm/commit/203ac833c3559fcc8f3c3b5946b60ce1e895fcb3), [a5025e1](https://github.com/stuffbucket/winvm/commit/a5025e1cf76b28e55495b2cc02ff2d5c641ad14e), [c628b4a](https://github.com/stuffbucket/winvm/commit/c628b4abc838ea574e87742d249de2aa1c62c6dd), [7e76e79](https://github.com/stuffbucket/winvm/commit/7e76e79f87dbb3e28f180954e12cd15d9eff9d21), [3aa64da](https://github.com/stuffbucket/winvm/commit/3aa64da7a5ad65c86a312fab558263a512fb5d2f)).
+* Update Rust dependencies for RUSTSEC-2026-0592, RUSTSEC-2026-0594, and three serde_json advisories including RUSTSEC-2026-0650. Replace the yanked `pin-project-lite` 0.2.17 ([fcb7451](https://github.com/stuffbucket/winvm/commit/fcb7451230ee55d6d530467963921d912be3a51e), [9a09485](https://github.com/stuffbucket/winvm/commit/9a094850a9d3d974204af270944699eaaa554ca8), [2867595](https://github.com/stuffbucket/winvm/commit/286759562cdfcbad0f3c5d6b7f328b0a4ae8370d), [d5d4f73](https://github.com/stuffbucket/winvm/commit/d5d4f7373c5d288ba2e1e341ff92e5e21f40faa3)).
+* Show the "Opening ... in Finder" notice when it is the only notice ([333b849](https://github.com/stuffbucket/winvm/commit/333b84981def2c0f8bf014f8b6d34837027ada11)).
+
+### Compatibility and operations
+
+* Every VM now requires winvm's keeper. Existing VMs started by older releases retain stop, stow, kill, and adoption recovery paths; `WINVM_KEEPER=off` and detached keeper-less launches are no longer supported.
+* `winvm watch` now enables watching and returns immediately; the old blocking `--interval` behavior is no longer supported.
+* The guest agent moves from v11 to v14. `winvm agent status` and `winvm diagnose` report an older agent and the command that updates it.
+* Save protection is additive metadata; existing saves remain compatible and read as unprotected.
+* Sending macOS system shortcuts to Windows requires Accessibility permission. A Developer ID-signed update keeps the existing grant.
+* The pinned QEMU/runtime version remains 11.1.2-2; there is no saved-state compatibility bump in this release.
+
+### Developer and release tooling
+
+* Add Storybook coverage for the viewer and canvas, an enforced contrast audit, and light/dark screenshots for release review ([111a9bf](https://github.com/stuffbucket/winvm/commit/111a9bff1d710d62349c120047b8bf75d5f7d61b)).
+* Replace the old multi-workflow release with one run that creates the tag and draft, waits for the exact signed builder run, checks the nine-asset set, and publishes last. The pipeline passed a full private rehearsal before this release ([4d3ee91](https://github.com/stuffbucket/winvm/commit/4d3ee9181ab1a80afd0af42937c86ace539819e4), [c2de945](https://github.com/stuffbucket/winvm/commit/c2de94581d818dd934ff9c246e1a28bb2b51c63b), [df42c9f](https://github.com/stuffbucket/winvm/commit/df42c9ff1cc89c9e6221b72ead6e42b34b4d8280)).
+
 ## [0.1.4](https://github.com/stuffbucket/winvm/compare/v0.1.3...v0.1.4) (2026-11-18)
 
 
