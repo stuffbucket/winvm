@@ -73,6 +73,7 @@ export interface Winvm {
   readonly checks: Checks | null
   readonly checksError: string | null
   readonly connection: Connection | null
+  readonly switching: boolean
   readonly busy: Verb | null
   readonly operation: ActiveOperation | null
   readonly failure: Ran | null
@@ -117,6 +118,7 @@ const REPAIR_LONGEST_MINUTES = 30
 const REPAIR_LONGEST_MS = REPAIR_LONGEST_MINUTES * MS_PER_MINUTE
 const SCREEN_RETRY_FIRST_MS = 1500
 const SCREEN_RETRY_LONGEST_MS = 15_000
+const SWITCH_BRIDGE_MS = 5000
 
 const transient = (s: Status): boolean =>
   s.operation !== null || phase(s) === "starting"
@@ -145,6 +147,7 @@ export function useWinvm(): Winvm {
     pid: number
     conn: Connection
   } | null>(null)
+  const [switching, setSwitching] = useState(false)
   const [locals, setLocals] = useState<readonly Local[]>([])
   const [failure, setFailure] = useState<Ran | null>(null)
   const [last, setLast] = useState<Ran | null>(null)
@@ -520,6 +523,22 @@ export function useWinvm(): Winvm {
       })
   }, [polled, connection])
 
+  const shownConnection =
+    connection !== null && connection.pid === pid ? connection.conn : null
+  useEffect(() => {
+    if (!switching) return
+    if (shownConnection !== null || (p !== null && !live)) setSwitching(false)
+  }, [switching, shownConnection, p, live])
+  useEffect(() => {
+    if (!switching) return
+    const timer = setTimeout(() => {
+      setSwitching(false)
+    }, SWITCH_BRIDGE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [switching])
+
   const execute = useCallback(
     async (
       machine: string | null,
@@ -642,6 +661,7 @@ export function useWinvm(): Winvm {
     setStatus(null)
     setSeen(UNSEEN)
     setConnection(null)
+    setSwitching(true)
     setName(next)
   }, [])
 
@@ -703,8 +723,8 @@ export function useWinvm(): Winvm {
     statusError,
     checks,
     checksError,
-    connection:
-      connection !== null && connection.pid === pid ? connection.conn : null,
+    connection: shownConnection,
+    switching,
     busy,
     operation,
     failure,

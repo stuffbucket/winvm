@@ -73,6 +73,7 @@ export interface ScreenHandle {
 type View = "connecting" | "connected" | "lost" | "refused"
 
 const FRAME_WAIT_MS = 150
+const FIRST_FRAME_LONGEST_MS = 1000
 
 const CLIPBOARD_CAPS_MS = 2000
 const CLIPBOARD_TEXT = 1
@@ -116,6 +117,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
   const [dragging, setDragging] = useState(false)
   const [resizingTo, setResizingTo] = useState<GuestGeometry | null>(null)
   const [held, setHeld] = useState(false)
+  const [painted, setPainted] = useState(false)
   const { websocketPort, password } = connection
   const session = useMemo(
     () => ({ websocketPort, password, attempt }),
@@ -253,6 +255,8 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     let retry: ReturnType<typeof setTimeout> | undefined
     let stopWake: (() => void) | null = null
     setView("connecting")
+    setPainted(false)
+    let firstFrame: ReturnType<typeof setTimeout> | undefined
     const pointer = new GuestPointerRouter((point) => {
       if (conn === null) return
       const canvas = el.querySelector("canvas")
@@ -425,6 +429,8 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     const display = conn._display
     const flip = display.flip.bind(display)
     const frames = new FrameSettler((size) => {
+      clearTimeout(firstFrame)
+      setPainted(true)
       setFb((cur) => (sameSize(cur, size) ? cur : size))
       if (resize === null) return
       if (resize.resizing) hold()
@@ -507,6 +513,9 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     conn.addEventListener("connect", () => {
       connected = true
       setView("connected")
+      firstFrame = setTimeout(() => {
+        setPainted(true)
+      }, FIRST_FRAME_LONGEST_MS)
       stopWake ??= keepRefreshing(
         conn._sock as WakeSock,
         () => connected && !closing && document.visibilityState === "visible",
@@ -545,6 +554,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
       resize?.cancel()
       heldSizes.current?.cancel()
       frames.cancel()
+      clearTimeout(firstFrame)
       clearTimeout(clipboardWait)
       window.removeEventListener("focus", onFocus)
       observer.disconnect()
@@ -628,13 +638,12 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     >
       <div
         ref={target}
-        className={
-          exact === undefined
-            ? "screen__canvas"
-            : scaled
-              ? "screen__canvas screen__canvas--exact screen__canvas--scaled"
-              : "screen__canvas screen__canvas--exact"
-        }
+        className={cx(
+          "screen__canvas",
+          exact !== undefined && "screen__canvas--exact",
+          exact !== undefined && scaled && "screen__canvas--scaled",
+          !painted && "screen__canvas--unpainted",
+        )}
         style={exact}
       />
       {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas without tabIndex is not focusable; this one only holds the last frame while the guest resizes */}

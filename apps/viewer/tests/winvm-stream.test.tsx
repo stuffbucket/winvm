@@ -188,6 +188,43 @@ async function mount(): Promise<() => Winvm> {
 
 const idle = (): Machine => ({ state: "running", operation: null, agent: "ok" })
 
+describe("switching machines", () => {
+  it("bridges from the switch until the new machine's screen is reachable, it turns out not to run, or five seconds pass", async () => {
+    const app = fakeApp({
+      default: idle(),
+      other: idle(),
+      off: { state: "stopped", operation: null, agent: "ok" },
+    })
+    const w = await mount()
+    expect(w().switching).toBe(false)
+
+    act(() => {
+      w().select("other")
+    })
+    expect(w().switching).toBe(true)
+    await tick(500)
+    expect(w().connection).not.toBeNull()
+    expect(w().switching).toBe(false)
+
+    act(() => {
+      w().select("off")
+    })
+    expect(w().switching).toBe(true)
+    await tick(500)
+    expect(w().switching).toBe(false)
+
+    app.openFails = 100
+    act(() => {
+      w().select("default")
+    })
+    await tick(4800)
+    expect(w().connection).toBeNull()
+    expect(w().switching).toBe(true)
+    await tick(300)
+    expect(w().switching).toBe(false)
+  })
+})
+
 describe("useWinvm following the event stream", () => {
   it("reads the status when it starts, then not again until an event says the view changed", async () => {
     const app = fakeApp({ demo: idle() })
