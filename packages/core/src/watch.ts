@@ -269,8 +269,13 @@ export interface Actions {
   save(name: string): Promise<SaveOutcome>
   deleteSaves(names: readonly string[]): Promise<boolean>
   stow(): Promise<StowOutcome>
-  syncClock(): Promise<string>
+  syncClock(): Promise<ClockSync>
   drift(): Promise<number | null>
+}
+
+export interface ClockSync {
+  readonly ok: boolean
+  readonly text: string
 }
 
 const stopped = (signal: AbortSignal): boolean => signal.aborted
@@ -350,14 +355,17 @@ export function noteStowRefused(
   return true
 }
 
-async function syncIfRunning(p: Paths): Promise<string> {
+async function syncIfRunning(p: Paths): Promise<ClockSync> {
   try {
     if ((await qmp.status(p.qmp)) !== "running")
-      return "skipped: guest is paused"
+      return { ok: true, text: "skipped: guest is paused" }
     const c = await syncGuestClock(p)
-    return `was ${formatOffset(c.beforeOffsetMs)}, now ${formatOffset(c.afterOffsetMs)}`
+    return {
+      ok: true,
+      text: `was ${formatOffset(c.beforeOffsetMs)}, now ${formatOffset(c.afterOffsetMs)}`,
+    }
   } catch (error) {
-    return `failed: ${errText(error)}`
+    return { ok: false, text: `failed: ${errText(error)}` }
   }
 }
 
@@ -453,7 +461,7 @@ export function serviceActions(
       )
       if (!made.result.resumed) return "saved"
       if (await qga.waitResponsive(p.qga, 120_000, { signal }))
-        log(`clock: after the save — ${await syncIfRunning(p)}`)
+        log(`clock: after the save — ${(await syncIfRunning(p)).text}`)
       else if (!stopped(signal))
         log(
           "clock: the guest agent did not answer after the save; clock not synced",
@@ -796,7 +804,12 @@ async function watchQemu(
   }
 
   const syncClock = async (reason: string): Promise<void> => {
-    log(`clock: ${reason} — ${await actions.syncClock()}`)
+    const r = await actions.syncClock()
+    if (r.ok) machine.clockSynced()
+    else machine.clockUnsure(Date.now())
+    log(
+      `clock: ${reason} — ${r.text}${r.ok ? "" : "; trying again in a minute or more"}`,
+    )
   }
 
   const run = async (d: Decision): Promise<"stowed" | null> => {
@@ -808,11 +821,17 @@ async function watchQemu(
         return null
       case "checkDrift": {
         const drift = await actions.drift()
-        if (drift === null)
-          log("clock: drift check got no answer from the guest agent")
-        else if (Math.abs(drift) > DRIFT_TOLERANCE_MS)
+        if (drift === null) {
+          machine.clockUnsure(Date.now())
+          log(
+            "clock: drift check got no answer from the guest agent; trying again in a minute or more",
+          )
+        } else if (Math.abs(drift) > DRIFT_TOLERANCE_MS)
           await syncClock(`guest is ${String(drift)} ms off`)
-        else log(`clock: guest within ${String(drift)} ms`)
+        else {
+          machine.clockSynced()
+          log(`clock: guest within ${String(drift)} ms`)
+        }
         return null
       }
       case "autosave": {
@@ -871,6 +890,7 @@ async function watchQemu(
       finish(String(signal.reason))
       return
     }
+    rotateLog(name)
     const livePid = qemu.pidOf(p)
     if (livePid !== qemuPid) {
       if (livePid === null) {
@@ -963,7 +983,10 @@ async function watchQemu(
         return
       }
     }
-    if (decisions.length > 0) liveness.rebase(Date.now())
+    if (decisions.length > 0) {
+      liveness.rebase(Date.now())
+      machine.rebase(Date.now())
+    }
     publish()
   }
 }

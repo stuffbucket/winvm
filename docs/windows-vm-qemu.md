@@ -312,11 +312,14 @@ unit-tested; `watch.ts` does the I/O. Its rules, and why:
 - **Commands are activity.** `exec` touches `instances/<name>/activity` when it
   starts, every 15 s while it runs, and when it ends. `smoke`, `snapshot` and
   `rewind` touch it too.
-- **A VNC client is activity.** `query-vnc` lists connected clients but not
-  whether anyone is typing. Saving or stowing during a live session is the
-  wrong default, so any connected client blocks idleness. Measuring input idle
-  inside the guest (`GetLastInputInfo`) would need a process in the user's
-  session, and qemu-ga runs as SYSTEM in session 0.
+- **Input through the app is activity; an open window is not.** `query-vnc`
+  lists connected clients but not whether anyone is typing, and the app keeps
+  its connection open while hidden, so a connected client counted as activity
+  blocked every autosave and stow for as long as the window existed (34 days
+  on one machine). Instead, the app's screen touches the same `activity` file
+  as `exec` (`note_input` in `src-tauri/src/activity.rs`) when it sends a key
+  or pointer event to Windows, at most once per 15 s tick. Idle time counts
+  from the last input, so working in other Mac windows lets Windows go idle.
 - **The watcher's own saves are not activity.** CPU is ignored for a minute
   after any action the watcher takes. Otherwise each autosave would trigger the
   next one.
@@ -326,10 +329,15 @@ unit-tested; `watch.ts` does the I/O. Its rules, and why:
   minutes. Timer counts and monotonic clocks are not used, because whether they
   advance during sleep differs by clock. On wake, the watcher resyncs the guest
   clock and restarts the idle timer, so time with the lid shut never counts
-  towards stowing.
+  towards stowing. A Mac with its lid shut can also nap for a few seconds at a
+  time, hundreds of times an hour; each nap is too short to see, but together
+  they left a guest 3 minutes behind. So every tick more than 1 s late adds its
+  lateness to a total, and once that passes the 2 s drift tolerance the watcher
+  checks drift at once.
 - **Drift is measured with `measureOffset`** (`clock.ts`; `guest-get-time`,
   native, a few ms) every 30 min, and resynced with `syncGuestClock` when it
-  exceeds 2 s. A paused guest is skipped, because its agent cannot answer.
+  exceeds 2 s. A check or sync that gets no answer is tried again after 1 min,
+  then 2, 4 and so on up to 30, not left to the next half hour. A paused guest is skipped, because its agent cannot answer.
 - **A paused or asleep guest is left alone.** Its CPU reads as idle, but only
   the user resumes it: while QEMU's run state is `paused`, `suspended` or
   `postmigrate` (a save of a paused guest ends there), the watcher neither

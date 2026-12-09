@@ -49,6 +49,8 @@ const TIMING: Timing = {
   cpuWindowMs: 60_000,
   settleMs: 60_000,
   driftCheckMs: 30 * MIN,
+  lateSlackMs: 1_000,
+  driftRetryMs: MIN,
 }
 const SETTINGS: Settings = {
   idleCpuPercent: 5,
@@ -156,15 +158,18 @@ describe("idle state machine", () => {
     expect(h.kinds("autosave")).toHaveLength(2)
   })
 
-  it("never goes idle while a VNC client is connected", () => {
+  it("goes idle with a viewer connected, and stays awake while its input arrives", () => {
     const h = new Harness()
     h.vnc = 1
-    h.run(90, IDLE)
-    expect(h.kinds("autosave")).toHaveLength(0)
-    expect(h.kinds("stow")).toHaveLength(0)
-    h.vnc = 0
     h.run(10.25, IDLE)
     expect(h.kinds("autosave")).toHaveLength(1)
+    for (let m = 0; m < 90; m += 5) {
+      h.activityAt = h.now
+      h.run(5, IDLE)
+    }
+    expect(h.kinds("stow")).toHaveLength(0)
+    h.run(60.25, IDLE)
+    expect(h.kinds("stow")).toHaveLength(1)
   })
 
   it("does not turn an unknown monitor or viewer count into an idle guest", () => {
@@ -204,18 +209,14 @@ describe("idle state machine", () => {
     expect(h.kinds("autosave")).toHaveLength(1)
   })
 
-  it("still records known command or viewer activity when another monitor field is unknown", () => {
-    for (const kind of ["command", "viewer"]) {
+  it("still records known command or viewer input when a monitor field is unknown", () => {
+    for (const unknown of ["vnc", "frozen"]) {
       const h = new Harness()
       h.run(10.25, IDLE)
       expect(h.machine.autosaveArmed).toBe(false)
-      if (kind === "command") {
-        h.vnc = null
-        h.activityAt = h.now + 1000
-      } else {
-        h.vnc = 1
-        h.frozen = null
-      }
+      if (unknown === "vnc") h.vnc = null
+      else h.frozen = null
+      h.activityAt = h.now + 1000
       h.run(1, IDLE)
       expect(h.machine.autosaveArmed).toBe(true)
       expect(h.kinds("autosave")).toHaveLength(1)
@@ -306,6 +307,66 @@ describe("idle state machine", () => {
     expect(h.kinds("checkDrift")).toHaveLength(3)
   })
 
+  it("checks drift when short host sleeps add up, ignoring ticks late by under a second", () => {
+    const h = new Harness({
+      ...SETTINGS,
+      autosave: { enabled: false, idleMinutes: 10 },
+      stow: { enabled: false, idleMinutes: 60 },
+    })
+    for (let i = 0; i < 100; i += 1) h.tick(IDLE, TIMING.tickMs + 900)
+    expect(h.kinds("checkDrift")).toHaveLength(0)
+    for (let i = 0; i < 4; i += 1) h.tick(IDLE, TIMING.tickMs + 1_500)
+    expect(h.kinds("checkDrift")).toHaveLength(0)
+    h.tick(IDLE, TIMING.tickMs + 1_500)
+    expect(h.kinds("checkDrift")).toHaveLength(1)
+    expect(h.kinds("syncClock")).toHaveLength(0)
+  })
+
+  it("retries a failed clock check after a minute, backing off, until one succeeds", () => {
+    const h = new Harness({
+      ...SETTINGS,
+      autosave: { enabled: false, idleMinutes: 10 },
+      stow: { enabled: false, idleMinutes: 60 },
+    })
+    const minutesToNextCheck = (): number => {
+      const before = h.kinds("checkDrift").length
+      let ticks = 0
+      while (h.kinds("checkDrift").length === before) {
+        h.tick(IDLE)
+        ticks += 1
+      }
+      return (ticks * TIMING.tickMs) / MIN
+    }
+    h.machine.clockUnsure(h.now)
+    expect(minutesToNextCheck()).toBe(1)
+    h.machine.clockUnsure(h.now)
+    expect(minutesToNextCheck()).toBe(2)
+    h.machine.clockUnsure(h.now)
+    expect(minutesToNextCheck()).toBe(4)
+    h.machine.clockSynced()
+    expect(minutesToNextCheck()).toBe(30)
+    h.machine.clockUnsure(h.now)
+    expect(minutesToNextCheck()).toBe(1)
+  })
+
+  it("does not count its own slow clock check as lateness", () => {
+    const h = new Harness({
+      ...SETTINGS,
+      autosave: { enabled: false, idleMinutes: 10 },
+      stow: { enabled: false, idleMinutes: 60 },
+    })
+    h.machine.clockUnsure(h.now)
+    h.run(1, IDLE)
+    expect(h.kinds("checkDrift")).toHaveLength(1)
+    h.now += 20_000
+    h.machine.clockUnsure(h.now)
+    h.machine.rebase(h.now)
+    h.run(1.5, IDLE)
+    expect(h.kinds("checkDrift")).toHaveLength(1)
+    h.run(0.5, IDLE)
+    expect(h.kinds("checkDrift")).toHaveLength(2)
+  })
+
   it("never autosaves or stows a paused guest, however long it is paused", () => {
     const h = new Harness()
     h.frozen = true
@@ -375,6 +436,8 @@ describe("the watcher's timing, as tests set it through the environment", () => 
     expect(Object.keys(DEFAULT_TIMING).toSorted()).toEqual([
       "cpuWindowMs",
       "driftCheckMs",
+      "driftRetryMs",
+      "lateSlackMs",
       "settleMs",
       "tickMs",
       "wakeGapMs",

@@ -18,6 +18,8 @@ export interface Timing {
   readonly cpuWindowMs: number
   readonly settleMs: number
   readonly driftCheckMs: number
+  readonly lateSlackMs: number
+  readonly driftRetryMs: number
 }
 
 export const DEFAULT_TIMING: Timing = {
@@ -26,6 +28,8 @@ export const DEFAULT_TIMING: Timing = {
   cpuWindowMs: 60_000,
   settleMs: 60_000,
   driftCheckMs: 30 * 60_000,
+  lateSlackMs: 1_000,
+  driftRetryMs: 60_000,
 }
 
 export const WATCH_TIMING_ENV = "WINVM_WATCH_TIMING"
@@ -72,6 +76,8 @@ export class IdleMachine {
   private prevWallMs: number | null = null
   private ignoreCpuUntilMs: number
   private lastDriftCheckMs: number
+  private lateMs = 0
+  private clockFailures = 0
   private cpuWindow: { readonly at: number; readonly cpu: number }[] = []
   lastVerdict: Verdict = {
     quiet: false,
@@ -116,6 +122,11 @@ export class IdleMachine {
       } else if (delta > this.timing.tickMs + this.timing.wakeGapMs) {
         woke = true
         decisions.push({ kind: "syncClock", reason: "wake" })
+      } else {
+        this.lateMs += Math.max(
+          0,
+          delta - this.timing.tickMs - this.timing.lateSlackMs,
+        )
       }
     }
     this.prevWallMs = s.wallMs
@@ -123,7 +134,7 @@ export class IdleMachine {
     if (woke) {
       this.restartIdle(s.wallMs)
       this.ignoreCpuUntilMs = s.wallMs + this.timing.settleMs
-      this.lastDriftCheckMs = s.wallMs
+      this.driftChecked(s.wallMs)
       this.lastVerdict = {
         quiet: false,
         cpuAvg: null,
@@ -135,7 +146,7 @@ export class IdleMachine {
 
     if (s.frozen === true) {
       this.restartIdle(s.wallMs)
-      this.lastDriftCheckMs = s.wallMs
+      this.driftChecked(s.wallMs)
       this.lastVerdict = {
         quiet: false,
         cpuAvg: null,
@@ -146,14 +157,11 @@ export class IdleMachine {
     }
 
     if (s.frozen === null || s.vncClients === null) {
-      if (
-        (s.activityAtMs !== null && s.activityAtMs > this.idleSinceMs) ||
-        (s.vncClients !== null && s.vncClients > 0)
-      ) {
+      if (s.activityAtMs !== null && s.activityAtMs > this.idleSinceMs) {
         this.autosaveArmed = true
       }
       this.restartIdle(s.wallMs)
-      this.lastDriftCheckMs = s.wallMs
+      this.driftChecked(s.wallMs)
       this.lastVerdict = {
         quiet: false,
         cpuAvg: null,
@@ -186,16 +194,13 @@ export class IdleMachine {
       this.active(Math.min(s.activityAtMs, s.wallMs))
     }
 
-    if (s.vncClients > 0) {
-      quiet = false
-      reasons.push(`vnc x${String(s.vncClients)}`)
-      this.active(s.wallMs)
-    }
-
     this.lastVerdict = { quiet, cpuAvg, reasons, woke }
 
-    if (s.wallMs - this.lastDriftCheckMs >= this.timing.driftCheckMs) {
-      this.lastDriftCheckMs = s.wallMs
+    if (
+      s.wallMs - this.lastDriftCheckMs >= this.timing.driftCheckMs ||
+      this.lateMs > DRIFT_TOLERANCE_MS
+    ) {
+      this.driftChecked(s.wallMs)
       decisions.push({ kind: "checkDrift" })
     }
 
@@ -213,6 +218,28 @@ export class IdleMachine {
       decisions.push({ kind: "autosave" })
     }
     return decisions
+  }
+
+  private driftChecked(nowMs: number): void {
+    this.lastDriftCheckMs = nowMs
+    this.lateMs = 0
+  }
+
+  clockSynced(): void {
+    this.clockFailures = 0
+  }
+
+  clockUnsure(nowMs: number): void {
+    this.clockFailures += 1
+    const retryMs = Math.min(
+      this.timing.driftCheckMs,
+      this.timing.driftRetryMs * 2 ** (this.clockFailures - 1),
+    )
+    this.driftChecked(nowMs - this.timing.driftCheckMs + retryMs)
+  }
+
+  rebase(nowMs: number): void {
+    this.prevWallMs = nowMs
   }
 
   actionDone(nowMs: number): void {
