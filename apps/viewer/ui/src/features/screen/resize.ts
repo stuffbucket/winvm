@@ -14,12 +14,10 @@ export interface LiveResizeOptions {
   onPhase(phase: ResizePhase, settled: Settled | null): void
   readonly timers?: Timers
   readonly now?: () => number
-  readonly stillMs?: number
   readonly idleMs?: number
   readonly settleMs?: number
 }
 
-const DEFAULT_STILL_MS = 250
 const DEFAULT_IDLE_MS = 120
 const DEFAULT_SETTLE_MS = 1500
 
@@ -68,14 +66,10 @@ export class LiveResize {
       return
     }
     this.enter()
-    this.still = this.timers.set(
-      () => {
-        this.flush()
-      },
-      this.live
-        ? (this.o.stillMs ?? DEFAULT_STILL_MS)
-        : (this.o.idleMs ?? DEFAULT_IDLE_MS),
-    )
+    if (this.live) return
+    this.still = this.timers.set(() => {
+      this.flush()
+    }, this.o.idleMs ?? DEFAULT_IDLE_MS)
   }
 
   liveStart(): void {

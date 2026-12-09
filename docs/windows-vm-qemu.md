@@ -598,8 +598,10 @@ start-up (0.55–0.85 s, gone now it is kept running), then bun's.
 address and token (`winvm agent connect --json`, which also brings an older
 agent up to date), then calls `POST /display` itself, from Rust
 (`agent_fetch`), on every resize. While the window's edge is dragged it
-holds the last picture stretched over the view and asks nothing, unless the
-size has been still for 250 ms; it asks the moment the mouse is let go
+holds the last picture stretched over the view and asks nothing, however
+long the edge rests (each rest used to cost a resolution change and 1 to 4.5
+screens of repainting, measured with `scripts/measure-display.ts`); it asks
+the moment the mouse is let go
 (AppKit's end-of-live-resize notification), one request at a time with only
 the latest size queued, and draws 1:1 again once a frame has arrived at that
 size (or after 1.5 s, with whatever arrived). Release to 1:1, measured on

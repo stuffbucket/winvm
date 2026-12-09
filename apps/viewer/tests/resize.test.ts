@@ -41,9 +41,7 @@ const flushPromises = async (): Promise<void> => {
 
 const S = (width: number, height: number): Size => ({ width, height })
 
-function setup(
-  o: { stillMs?: number; idleMs?: number; settleMs?: number } = {},
-) {
+function setup(o: { idleMs?: number; settleMs?: number } = {}) {
   const clock = new Clock()
   const asked: Size[] = []
   const answers: (() => void)[] = []
@@ -79,14 +77,16 @@ describe("LiveResize", () => {
     expect(asked).toEqual([S(2384, 1200)])
   })
 
-  it("asks mid-drag once the size has been still for 250 ms", async () => {
+  it("asks nothing while the edge is held, however long it rests", async () => {
     const { clock, r, asked } = setup()
     r.liveStart()
     r.want(S(2000, 1200))
-    await clock.tick(249)
+    await clock.tick(10_000)
+    r.want(S(2100, 1200))
+    await clock.tick(10_000)
     expect(asked).toEqual([])
-    await clock.tick(1)
-    expect(asked).toEqual([S(2000, 1200)])
+    r.liveEnd()
+    expect(asked).toEqual([S(2100, 1200)])
   })
 
   it("asks after a short pause when nothing is being dragged (the panel, full screen)", async () => {
@@ -100,15 +100,14 @@ describe("LiveResize", () => {
 
   it("keeps one request out: sizes wanted meanwhile are coalesced to the latest", async () => {
     const { clock, r, asked, answer } = setup()
-    r.liveStart()
     r.want(S(2000, 1200))
-    await clock.tick(250)
+    await clock.tick(120)
     expect(asked).toEqual([S(2000, 1200)])
     r.want(S(2100, 1200))
-    await clock.tick(250)
+    await clock.tick(120)
     r.want(S(2200, 1200))
     r.want(S(2300, 1200))
-    r.liveEnd()
+    await clock.tick(120)
     expect(asked).toEqual([S(2000, 1200)])
     await answer()
     expect(asked).toEqual([S(2000, 1200), S(2300, 1200)])
@@ -146,14 +145,13 @@ describe("LiveResize", () => {
   })
 
   it("does not settle while the edge is still held, even at the size asked for", async () => {
-    const { clock, r, last, answer } = setup()
+    const { r, last, answer } = setup()
     r.liveStart()
     r.want(S(2000, 1200))
-    await clock.tick(250)
-    await answer()
     r.drawnAt(S(2000, 1200))
     expect(last()?.phase).toBe("resizing")
     r.liveEnd()
+    await answer()
     expect(last()?.phase).toBe("settled")
   })
 
@@ -172,11 +170,9 @@ describe("LiveResize", () => {
   })
 
   it("waits for the release before timing out a drag", async () => {
-    const { clock, r, last, answer } = setup({ settleMs: 1500 })
+    const { clock, r, last } = setup({ settleMs: 1500 })
     r.liveStart()
     r.want(S(2000, 1200))
-    await clock.tick(250)
-    await answer()
     await clock.tick(5000)
     expect(last()?.phase).toBe("resizing")
     r.liveEnd()
