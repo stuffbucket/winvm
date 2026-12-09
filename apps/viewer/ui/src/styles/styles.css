@@ -481,6 +481,25 @@ html[data-os="macos"] .toolbar {
   pointer-events: none;
 }
 
+.screen__resize-size {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: var(--space-5);
+  z-index: var(--z-status);
+  translate: -50% 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width-hairline) solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  box-shadow: var(--elevation-modal);
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .screen__held {
   position: absolute;
   inset: 0;

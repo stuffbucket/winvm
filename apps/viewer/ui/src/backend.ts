@@ -269,6 +269,17 @@ export const setMainMenuState = (
 export const setCheckpointPresentation = (enabled: boolean): Promise<void> =>
   tauri().core.invoke<void>("set_checkpoint_presentation", { enabled })
 
+export const setDisplaySize = (
+  current: { readonly width: number; readonly height: number },
+  target: { readonly width: number; readonly height: number },
+): Promise<void> =>
+  tauri().core.invoke<void>("set_display_size", {
+    currentWidth: current.width,
+    currentHeight: current.height,
+    targetWidth: target.width,
+    targetHeight: target.height,
+  })
+
 export const downloadsDir = (): Promise<string> =>
   tauri().core.invoke<string>("downloads_dir")
 

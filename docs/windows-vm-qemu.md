@@ -601,16 +601,25 @@ agent up to date), then calls `POST /display` itself, from Rust
 holds the last picture stretched over the view and asks nothing, however
 long the edge rests (each rest used to cost a resolution change and 1 to 4.5
 screens of repainting, measured with `scripts/measure-display.ts`); it asks
-the moment the mouse is let go
-(AppKit's end-of-live-resize notification), one request at a time with only
-the latest size queued, and draws 1:1 again once rendering at that size has been quiet for 150 ms
-(or after 1.5 s, with whatever arrived). The quiet period matters: noVNC's
-first flip at a new size can be the cleared framebuffer before update tiles
-arrive; treating that flip as drawn exposes a white frame on mouse release. Release to 1:1, measured on
-win11-arm64 through the app's own controller (`resize.ts`) with VNC and the
-agent as the app uses them: median 137 ms, at most 188 ms over 8 drags. The
-old path, a 300 ms wait then the CLI and a fresh helper, took a median of
-880 ms to the new size's first pixels (up to 1.06 s).
+the moment the mouse is let go (AppKit's end-of-live-resize notification),
+one request at a time with only the latest size queued, and draws 1:1 again
+once rendering at that size has been quiet for 150 ms (or after 1.5 s, with
+whatever arrived). The quiet period matters: noVNC's first flip at a new size
+can be the cleared framebuffer before update tiles arrive; treating that flip
+as drawn exposes a white frame on mouse release. While the edge is held, an
+overlay shows the exact normalized guest width, height and Windows scale.
+
+View > Screen Size offers the legal common sizes in `apps/viewer/screen-sizes.json`.
+The same file builds the native menu and the frontend mapping. A choice divides
+the guest dimensions by the current DPR, then native code sizes the inner
+window by the delta from the current display area; toolbar and notices therefore
+keep their space. A preset that would exceed the monitor's work area is refused,
+not silently clipped.
+
+Release to 1:1, measured on win11-arm64 through the app's own controller
+(`resize.ts`) with VNC and the agent as the app uses them: median 137 ms, at
+most 188 ms over 8 drags. The old path, a 300 ms wait then the CLI and a fresh
+helper, took a median of 880 ms to the new size's first pixels (up to 1.06 s).
 
 **Display scaling is set live too.** `DisplayConfigSetDeviceInfo` with the
 undocumented `DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE` (-4), which is what the

@@ -1,5 +1,6 @@
 import {
   drawSize,
+  type GuestGeometry,
   guestGeometryFor,
   guestSizeFor,
   type Size,
@@ -113,6 +114,8 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
   const [box, setBox] = useState<Size | null>(null)
   const [ratio, setRatio] = useState(dpr)
   const [phase, setPhase] = useState<ResizePhase>("settled")
+  const [dragging, setDragging] = useState(false)
+  const [resizingTo, setResizingTo] = useState<GuestGeometry | null>(null)
   const [held, setHeld] = useState(false)
   const [painted, setPainted] = useState(false)
   const { websocketPort, password } = connection
@@ -447,7 +450,9 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
         setRatio(dpr())
         return
       }
-      resize.want(guestGeometryFor(measure(), dpr()))
+      const geometry = guestGeometryFor(measure(), dpr())
+      setResizingTo(geometry)
+      resize.want(geometry)
       if (!resize.resizing) {
         setBox(measure())
         setRatio(dpr())
@@ -455,10 +460,15 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     }
     const observer = new ResizeObserver(onArea)
     observer.observe(outer)
-    const unlisten = onLiveResize((live) => {
-      pointer.setResizing(live)
-      if (live) resize?.liveStart()
-      else resize?.liveEnd()
+    const unlisten = onLiveResize((dragging) => {
+      setDragging(dragging)
+      pointer.setResizing(dragging)
+      if (dragging && resize !== null) {
+        const geometry = guestGeometryFor(measure(), dpr())
+        setResizingTo(geometry)
+        resize.liveStart()
+        resize.want(geometry)
+      } else resize?.liveEnd()
     })
 
     const stopRatio = watchPixelRatio(onArea)
@@ -564,6 +574,8 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
       pointerInput.current = null
       keyboard.current = null
       rfb.current = null
+      setDragging(false)
+      setResizingTo(null)
       setHeld(false)
       setPhase("settled")
     }
@@ -641,6 +653,15 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
         hidden={!holding}
         aria-hidden="true"
       />
+      {dragging && resizingTo !== null && (
+        <div className="screen__resize-size" aria-hidden="true">
+          {t("screen.resizeGeometry", {
+            width: resizingTo.width,
+            height: resizingTo.height,
+            scale: resizingTo.scale,
+          })}
+        </div>
+      )}
       <div
         className={cx("screen__held", frozen && overlay && "screen__held--on")}
         aria-hidden="true"

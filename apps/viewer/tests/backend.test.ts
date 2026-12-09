@@ -6,6 +6,7 @@ import {
   normalizeSidecarFailure,
   SidecarError,
   type SidecarFailure,
+  setDisplaySize,
   shareStart,
   winvm,
 } from "../ui/src/backend"
@@ -202,6 +203,26 @@ describe("shareStart()", () => {
     expect(errorMessage(e)).toBe(
       copy("sidecar.timeout", { operation: "cua serve", seconds: "60" }),
     )
+  })
+})
+
+describe("setDisplaySize", () => {
+  it("sends current and target display points to the native window", async () => {
+    await setDisplaySize(
+      { width: 1000, height: 700 },
+      { width: 960, height: 600 },
+    )
+    expect(asked).toEqual([
+      {
+        cmd: "set_display_size",
+        args: {
+          currentWidth: 1000,
+          currentHeight: 700,
+          targetWidth: 960,
+          targetHeight: 600,
+        },
+      },
+    ])
   })
 })
 

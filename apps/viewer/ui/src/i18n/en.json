@@ -331,6 +331,8 @@
   "screen.lost": "Lost the screen. Reconnecting…",
   "screen.refused": "The screen didn't accept the password. Shut Windows down and start it again.",
   "screen.asleepHint": "Press any key to wake",
+  "screen.resizeGeometry": "{width} × {height} · {scale}%",
+  "screen.sizeFailed": "That screen size doesn't fit",
   "power.tip": "{action} (Option-click for more)",
   "menu.pauseOverlay": "Show Pause Overlay",
   "systemKeys.title": "Send Mac system shortcuts to Windows?",

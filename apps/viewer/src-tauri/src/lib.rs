@@ -660,6 +660,36 @@ const VIEW_ACTIONS: &[(&str, &str)] = &[
     ("view-pause-overlay", "Show / Hide Pause Overlay"),
 ];
 
+const SCREEN_SIZE_MENU: &str = "view-screen-size";
+const SCREEN_SIZE_PREFIX: &str = "view-screen-size-";
+
+#[derive(Deserialize)]
+struct ScreenPreset {
+    width: u32,
+    height: u32,
+    label: String,
+}
+
+fn screen_presets() -> Vec<ScreenPreset> {
+    serde_json::from_str(include_str!("../../screen-sizes.json"))
+        .expect("the checked-in screen-sizes.json must be valid")
+}
+
+fn screen_size_menu(app: &tauri::AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
+    let menu = Submenu::with_id(app, SCREEN_SIZE_MENU, "Screen Size", false)?;
+    for preset in screen_presets() {
+        let id = format!("{SCREEN_SIZE_PREFIX}{}x{}", preset.width, preset.height);
+        menu.append(&MenuItem::with_id(
+            app,
+            id,
+            preset.label,
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    Ok(menu)
+}
+
 #[derive(Default)]
 struct CheckpointPresentation(Mutex<bool>);
 
@@ -692,6 +722,70 @@ async fn set_checkpoint_presentation(
 #[tauri::command]
 #[expect(
     clippy::needless_pass_by_value,
+    reason = "tauri injects WebviewWindow by value; a command cannot take a reference"
+)]
+fn set_display_size(
+    window: tauri::WebviewWindow,
+    current_width: f64,
+    current_height: f64,
+    target_width: f64,
+    target_height: f64,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("display sizing belongs to the main window".into());
+    }
+    if [current_width, current_height, target_width, target_height]
+        .iter()
+        .any(|n| !n.is_finite() || *n <= 0.0)
+    {
+        return Err("display sizes must be positive finite numbers".into());
+    }
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let inner = window
+        .inner_size()
+        .map_err(|e| e.to_string())?
+        .to_logical::<f64>(scale);
+    let target = windows::inner_for_display(
+        windows::Size {
+            width: inner.width,
+            height: inner.height,
+        },
+        windows::Size {
+            width: current_width,
+            height: current_height,
+        },
+        windows::Size {
+            width: target_width,
+            height: target_height,
+        },
+    );
+    let work = window
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or("the window has no monitor")?
+        .work_area()
+        .size
+        .to_logical::<f64>(scale);
+    if !windows::size_fits(
+        target,
+        windows::Size {
+            width: work.width,
+            height: work.height,
+        },
+    ) {
+        return Err(format!(
+            "that screen size needs a {:.0}×{:.0} window; this display has {:.0}×{:.0} points",
+            target.width, target.height, work.width, work.height
+        ));
+    }
+    window
+        .set_size(tauri::LogicalSize::new(target.width, target.height))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[expect(
+    clippy::needless_pass_by_value,
     reason = "tauri injects the AppHandle by value; a command cannot take a reference to it"
 )]
 fn set_main_menu_state(
@@ -707,6 +801,7 @@ fn set_main_menu_state(
                 || matches!(
                     id.as_str(),
                     "settings"
+                        | SCREEN_SIZE_MENU
                         | "capture-keyboard"
                         | "release-keyboard"
                         | "allow-system-keys"
@@ -783,6 +878,9 @@ fn insert_action_menus(app: &tauri::AppHandle, menu: &Menu<tauri::Wry>) -> tauri
                 submenu.append(&PredefinedMenuItem::separator(app)?)?;
             }
             submenu.append(&MenuItem::with_id(app, *id, *label, false, None::<&str>)?)?;
+            if *id == "view-actual-size" {
+                submenu.append(&screen_size_menu(app)?)?;
+            }
         }
         menu.insert(&submenu, menu.items()?.len().saturating_sub(2))?;
     }
@@ -1078,6 +1176,7 @@ pub fn run() {
             close::close_forget,
             close::close_cancel,
             close::close_complete,
+            set_display_size,
             set_main_menu_state,
             set_checkpoint_presentation,
             events::events_state

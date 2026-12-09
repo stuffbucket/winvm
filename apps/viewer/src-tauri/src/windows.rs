@@ -35,6 +35,12 @@ pub const GAP_BESIDE_MAIN: f64 = 8.0;
 const MAIN_MIN_WIDTH: f64 = 700.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -49,6 +55,17 @@ pub fn beside(main: Rect, screen: Rect, spec: Spec) -> Option<(f64, f64)> {
     }
     let lowest = screen.y + screen.height - spec.height;
     Some((x, main.y.min(lowest).max(screen.y)))
+}
+
+pub fn inner_for_display(inner: Size, display: Size, target: Size) -> Size {
+    Size {
+        width: inner.width - display.width + target.width,
+        height: inner.height - display.height + target.height,
+    }
+}
+
+pub fn size_fits(size: Size, within: Size) -> bool {
+    size.width <= within.width && size.height <= within.height
 }
 
 #[cfg(test)]
@@ -136,6 +153,45 @@ mod tests {
             beside(low, screen, TERMINAL).map(|p| p.1),
             Some(-200.0 + 1080.0 - TERMINAL.height)
         );
+    }
+
+    #[test]
+    fn sizes_the_inner_window_by_the_display_area_delta() {
+        let target = inner_for_display(
+            Size {
+                width: 1024.0,
+                height: 816.0,
+            },
+            Size {
+                width: 1024.0,
+                height: 767.0,
+            },
+            Size {
+                width: 960.0,
+                height: 600.0,
+            },
+        );
+        assert_eq!(
+            target,
+            Size {
+                width: 960.0,
+                height: 649.0,
+            }
+        );
+        assert!(size_fits(
+            target,
+            Size {
+                width: 1728.0,
+                height: 1117.0,
+            }
+        ));
+        assert!(!size_fits(
+            target,
+            Size {
+                width: 900.0,
+                height: 1117.0,
+            }
+        ));
     }
 
     #[test]
