@@ -1,0 +1,11 @@
+[
+  { "width": 1024, "height": 768, "label": "1024 × 768 (4:3)" },
+  { "width": 1280, "height": 800, "label": "1280 × 800 (16:10)" },
+  { "width": 1440, "height": 900, "label": "1440 × 900 (16:10)" },
+  { "width": 1920, "height": 1080, "label": "1920 × 1080 (16:9)" },
+  { "width": 1920, "height": 1200, "label": "1920 × 1200 (16:10)" },
+  { "width": 2560, "height": 1440, "label": "2560 × 1440 (16:9)" },
+  { "width": 2560, "height": 1600, "label": "2560 × 1600 (16:10)" },
+  { "width": 3440, "height": 1440, "label": "3440 × 1440 (ultrawide)" },
+  { "width": 3840, "height": 2048, "label": "3840 × 2048 (maximum)" }
+]

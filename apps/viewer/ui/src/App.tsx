@@ -22,6 +22,7 @@ import {
   popupMenu,
   revealInFinder,
   type SystemKeys,
+  setDisplaySize,
   setMainMenuState,
   setWindowTitle,
   shareStart,
@@ -35,6 +36,7 @@ import { ConfirmDialog } from "./components/ConfirmDialog"
 import { cx } from "./components/cx"
 import { Popover } from "./components/Popover"
 import { HTTP_ACCEPTED, HTTP_OK } from "./constants"
+import { pixelRatio } from "./dpr"
 import { SharePanel } from "./features/actions/SharePanel"
 import { CheckpointCanvas } from "./features/checkpoints/CheckpointCanvas"
 import { ClosePolicyDialog } from "./features/close/ClosePolicyDialog"
@@ -64,6 +66,10 @@ import { ReferenceDialog } from "./features/reference/ReferenceDialog"
 import { InputNotes } from "./features/screen/activity"
 import { inputRule } from "./features/screen/input"
 import { Screen, type ScreenHandle } from "./features/screen/Screen"
+import {
+  presetDisplaySize,
+  screenPresetFromMenu,
+} from "./features/screen/sizes"
 import { SettingsDialog } from "./features/settings/SettingsDialog"
 import {
   DEFAULT_SETTINGS,
@@ -634,6 +640,23 @@ export function App(): JSX.Element {
         ...document.querySelectorAll<HTMLButtonElement>(".toolbar button"),
       ].find((b) => b.getAttribute("aria-label") === t("action.share"))
       if (anchor !== undefined) togglePanel("share", anchor)
+    }
+    const preset = screenPresetFromMenu(id)
+    if (preset !== null) {
+      const screen = document.querySelector<HTMLElement>(".screen")
+      if (screen !== null) {
+        const rect = screen.getBoundingClientRect()
+        setDisplaySize(
+          { width: rect.width, height: rect.height },
+          presetDisplaySize(preset, pixelRatio()),
+        ).catch((error: unknown) => {
+          setNotice({
+            tone: "error",
+            title: t("screen.sizeFailed"),
+            detail: errorMessage(error),
+          })
+        })
+      }
     }
     if (id === "view-actual-size") setActualSize((v) => !v)
     if (id === "view-screen-sharing") void w.openScreenSharing()

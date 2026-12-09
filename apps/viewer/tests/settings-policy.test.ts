@@ -92,6 +92,10 @@ describe("native toolbar parity", () => {
     ])
       expect(running[id]).toBe(true)
     expect(running["view-actual-size"]).toBe(false)
+    expect(running["view-screen-size"]).toBe(true)
+    const fixed = nativeMenuState({ ...base, resizable: false })
+    expect(fixed["view-actual-size"]).toBe(true)
+    expect(fixed["view-screen-size"]).toBe(false)
     for (const phase of ["paused", "asleep"] as const) {
       const held = nativeMenuState({ ...base, phase, forwardInput: false })
       expect(held["vm-resume"]).toBe(true)

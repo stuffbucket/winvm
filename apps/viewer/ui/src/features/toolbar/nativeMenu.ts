@@ -38,6 +38,7 @@ export function nativeMenuState(p: {
     "vm-shells": available && c.terminal,
     "vm-share": has,
     "view-actual-size": available && c.screen && !p.resizable,
+    "view-screen-size": available && c.screen && p.resizable,
     "view-screen-sharing": available && c.screen,
     "view-details": available,
     "view-pause-overlay": available,
