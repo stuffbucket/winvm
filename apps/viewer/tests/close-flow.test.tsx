@@ -331,6 +331,7 @@ function fakeWinvm(machines: Machine[], selected: string | null) {
         checks: null,
         checksError: null,
         connection: null,
+        switching: false,
         busy: world.busy,
         operation:
           world.busy === null

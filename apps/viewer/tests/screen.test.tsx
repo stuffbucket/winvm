@@ -90,6 +90,62 @@ const screen = ({
   />
 )
 
+describe("the screen's first picture", () => {
+  const mounted = (): {
+    r: Root
+    canvas: () => Element | null
+  } => {
+    const host = document.createElement("div")
+    document.body.append(host)
+    const r = createRoot(host)
+    root = r
+    act(() => {
+      r.render(screen())
+    })
+    return { r, canvas: () => host.querySelector(".screen__canvas") }
+  }
+  const unpainted = (el: Element | null): boolean =>
+    el?.classList.contains("screen__canvas--unpainted") ?? false
+
+  it("stays hidden after connecting until the first frame is drawn, and again for a new connection", () => {
+    const { r, canvas } = mounted()
+    const conn = FakeRFB.made[0]
+    act(() => {
+      conn?.dispatchEvent(new Event("connect"))
+    })
+    expect(unpainted(canvas())).toBe(true)
+    act(() => {
+      if (conn === undefined) return
+      conn._display._fbWidth = 800
+      conn._display._fbHeight = 600
+      conn._display.flip()
+      conn._display.flip()
+    })
+    expect(unpainted(canvas())).toBe(false)
+
+    act(() => {
+      r.render(screen({ websocketPort: 5701 }))
+    })
+    expect(unpainted(canvas())).toBe(true)
+  })
+
+  it("shows the screen a second after connecting even when no frame arrives", () => {
+    jest.useFakeTimers()
+    const { canvas } = mounted()
+    act(() => {
+      FakeRFB.made[0]?.dispatchEvent(new Event("connect"))
+    })
+    act(() => {
+      jest.advanceTimersByTime(999)
+    })
+    expect(unpainted(canvas())).toBe(true)
+    act(() => {
+      jest.advanceTimersByTime(1)
+    })
+    expect(unpainted(canvas())).toBe(false)
+  })
+})
+
 describe("the screen's connection", () => {
   it("connects once, again two seconds after it drops, and anew for another port, password or resizing; never for an unrelated render", () => {
     jest.useFakeTimers()

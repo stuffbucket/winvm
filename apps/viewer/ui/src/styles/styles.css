@@ -461,6 +461,10 @@ html[data-os="macos"] .toolbar {
   inset: 0 auto auto 0;
 }
 
+.screen__canvas--unpainted {
+  visibility: hidden;
+}
+
 .screen__canvas--exact canvas {
   image-rendering: pixelated;
 }

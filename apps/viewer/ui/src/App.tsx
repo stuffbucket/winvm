@@ -247,6 +247,7 @@ export function App(): JSX.Element {
     [],
   )
   const showScreen = live && w.connection !== null
+  const bridging = !showScreen && w.switching && w.busy === null
   const resizable = display.device === "virtio-gpu"
   const steps =
     w.busy === "start" && !showScreen
@@ -923,7 +924,7 @@ export function App(): JSX.Element {
                 actualSize && !resizable && "display--actual",
                 resizable && showScreen && "display--live",
                 !showScreen && "display--fill",
-                showScreen && "display--on",
+                (showScreen || bridging) && "display--on",
                 dropping && "display--drop",
               )}
               style={frame}
@@ -949,6 +950,8 @@ export function App(): JSX.Element {
                   overlay={pauseOverlay}
                   onInput={() => inputNotes?.seen(Date.now())}
                 />
+              ) : bridging ? (
+                <div className="screen" aria-hidden="true" />
               ) : (
                 <Overview
                   instance={w.name}
