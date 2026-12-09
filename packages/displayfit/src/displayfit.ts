@@ -15,6 +15,10 @@ export interface Size {
   readonly height: number
 }
 
+export interface GuestGeometry extends Size {
+  readonly scale: number
+}
+
 const floorTo = (n: number, step: number): number => Math.floor(n / step) * step
 
 const fits = (s: Size): boolean =>
@@ -48,6 +52,10 @@ export function guestSizeFor(css: Size, dpr: number): Size {
     width: Math.floor(css.width * ratio),
     height: Math.floor(css.height * ratio),
   })
+}
+
+export function guestGeometryFor(css: Size, dpr: number): GuestGeometry {
+  return { ...guestSizeFor(css, dpr), scale: scaleFor(dpr) }
 }
 
 export const MAX_DRAW = { width: 5120, height: 2880 } as const
@@ -86,6 +94,11 @@ export function parseSize(s: string): Size | null {
 
 export const sameSize = (a: Size | null, b: Size | null): boolean =>
   a !== null && b !== null && a.width === b.width && a.height === b.height
+
+export const sameGeometry = (
+  a: GuestGeometry | null,
+  b: GuestGeometry | null,
+): boolean => sameSize(a, b) && a?.scale === b?.scale
 
 export interface Timers {
   set(fn: () => void, ms: number): unknown
