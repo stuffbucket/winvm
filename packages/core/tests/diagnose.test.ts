@@ -10,7 +10,8 @@ import {
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 
-import { diagnose } from "../src/diagnose"
+import { agentVersionFinding, diagnose } from "../src/diagnose"
+import { AGENT_VERSION } from "../src/guestagent"
 
 interface Expectation {
   readonly instance: string
@@ -74,4 +75,18 @@ describe("diagnose against recorded traces", () => {
       if (spec.expectNone === true) expect(titles).toEqual([])
     })
   }
+})
+
+describe("agentVersionFinding", () => {
+  it("says nothing about an agent at this winvm's version", () => {
+    expect(agentVersionFinding("t", AGENT_VERSION)).toBeNull()
+  })
+
+  it("warns about an older agent, naming both versions and the update", () => {
+    const f = agentVersionFinding("t", AGENT_VERSION - 2)
+    expect(f?.severity).toBe("warning")
+    expect(f?.evidence).toContain(`v${String(AGENT_VERSION - 2)}`)
+    expect(f?.evidence).toContain(`v${String(AGENT_VERSION)}`)
+    expect(f?.remedy).toContain("winvm agent -i t connect")
+  })
 })
