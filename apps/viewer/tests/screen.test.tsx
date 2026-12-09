@@ -60,6 +60,7 @@ afterEach(() => {
   root = null
   document.body.replaceChildren()
   FakeRFB.made = []
+  delete (window as { __TAURI__?: unknown }).__TAURI__
   jest.useRealTimers()
 })
 afterAll(async () => {
@@ -149,5 +150,50 @@ describe("the screen's connection", () => {
     expect(FakeRFB.made).toHaveLength(5)
     expect(FakeRFB.made.slice(0, 4).every((c) => c.disconnected)).toBe(true)
     expect(FakeRFB.made[4]?.disconnected).toBe(false)
+  })
+})
+
+describe("the live resize readout", () => {
+  it("shows normalized guest geometry while the edge is held", async () => {
+    const listeners = new Map<
+      string,
+      (event: { readonly payload: unknown }) => void
+    >()
+    Object.assign(window, {
+      __TAURI__: {
+        core: { invoke: () => Promise.resolve() },
+        event: {
+          listen: (
+            name: string,
+            cb: (event: { readonly payload: unknown }) => void,
+          ) => {
+            listeners.set(name, cb)
+            return Promise.resolve(() => {
+              listeners.delete(name)
+            })
+          },
+          emit: () => Promise.resolve(),
+        },
+      },
+    })
+    const host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root?.render(screen({ resizable: true }))
+      await Promise.resolve()
+    })
+
+    act(() => {
+      listeners.get("live-resize")?.({ payload: true })
+    })
+    expect(host.querySelector(".screen__resize-size")?.textContent).toBe(
+      "1024 × 768 · 100%",
+    )
+
+    act(() => {
+      listeners.get("live-resize")?.({ payload: false })
+    })
+    expect(host.querySelector(".screen__resize-size")).toBeNull()
   })
 })
