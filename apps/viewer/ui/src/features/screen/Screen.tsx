@@ -60,6 +60,7 @@ interface ScreenProps {
   readonly waking?: boolean
   onWake?: () => void
   readonly overlay?: boolean
+  onInput?: () => void
 }
 
 export interface ScreenHandle {
@@ -94,6 +95,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     waking = false,
     onWake,
     overlay = true,
+    onInput,
   },
   ref,
 ): JSX.Element {
@@ -143,6 +145,8 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
   keys.current.onWake = onWake
   const captured = useRef(keyboardCaptured)
   captured.current = keyboardCaptured
+  const inputSeen = useRef(onInput)
+  inputSeen.current = onInput
   const captureChanged = useRef(onKeyboardCaptured)
   captureChanged.current = onKeyboardCaptured
   const systemKeysChanged = useRef(onSystemKeys)
@@ -155,17 +159,21 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     () => ({
       sendWindowsKey: () => {
         const conn = rfb.current
-        if (conn !== null && keys.current.forward)
+        if (conn !== null && keys.current.forward) {
+          inputSeen.current?.()
           sendWindowsKey((keysym, code, down) => {
             conn.sendKey(keysym, code, down)
           })
+        }
       },
       sendCtrlAltDelete: () => {
         const conn = rfb.current
-        if (conn !== null && keys.current.forward)
+        if (conn !== null && keys.current.forward) {
+          inputSeen.current?.()
           sendCtrlAltDelete((keysym, code, down) => {
             conn.sendKey(keysym, code, down)
           })
+        }
       },
     }),
     [],
@@ -253,7 +261,9 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     pointer.setEnabled(keys.current.forward)
     pointer.setFocused(document.hasFocus())
     const onPointer = (event: MouseEvent): void => {
-      pointer.setEnabled(keys.current.forward && el.closest("[inert]") === null)
+      const forward = keys.current.forward && el.closest("[inert]") === null
+      pointer.setEnabled(forward)
+      if (forward) inputSeen.current?.()
       pointer.handle(event)
     }
     const onScreenBlur = (event: FocusEvent): void => {
@@ -273,7 +283,11 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     el.addEventListener("focusout", onScreenBlur)
     pointerInput.current = pointer
     const router = new GuestKeyboardRouter({
-      send: (keysym, code, down) => conn?.sendKey(keysym, code, down),
+      send: (keysym, code, down) => {
+        if (conn === null) return
+        inputSeen.current?.()
+        conn.sendKey(keysym, code, down)
+      },
       translate: (event) => {
         const keyboardEvent = event as KeyboardEvent
         const keysym = KeyboardUtil.getKeysym(keyboardEvent)

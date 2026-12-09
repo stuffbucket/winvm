@@ -1043,7 +1043,7 @@ describe("the watcher's duties in the service", () => {
     },
     deleteSaves: async () => await Promise.resolve(true),
     stow: async () => await Promise.resolve("failed" as const),
-    syncClock: async () => await Promise.resolve("synced"),
+    syncClock: async () => await Promise.resolve({ ok: true, text: "synced" }),
     drift: async () => await Promise.resolve(0),
   }
   const watchedQuickly = { timing: { tickMs: 50 }, actions }

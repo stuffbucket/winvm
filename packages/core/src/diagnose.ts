@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { resolve } from "node:path"
 
+import { AGENT_VERSION } from "./guestagent"
 import { readResult } from "./media"
 import {
   basePath,
@@ -265,6 +266,19 @@ function listScratch(): readonly string[] {
     return readdirSync(instancesDir()).filter((d) => d.startsWith("build-"))
   } catch {
     return []
+  }
+}
+
+export function agentVersionFinding(
+  name: string,
+  reported: number,
+): Finding | null {
+  if (reported === AGENT_VERSION) return null
+  return {
+    severity: "warning",
+    title: "the guest agent is out of date",
+    evidence: `Windows runs winvm's agent v${String(reported)}; this winvm expects v${String(AGENT_VERSION)}`,
+    remedy: `\`winvm agent -i ${name} connect\` updates it, as does any command that needs the agent.`,
   }
 }
 

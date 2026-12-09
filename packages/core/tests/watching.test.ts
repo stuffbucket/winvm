@@ -482,19 +482,23 @@ describe.skipIf(!ON_MAC)("what the watcher does for the user", () => {
     expect(savesOf("manual")).toEqual(["mine"])
   }, 45_000)
 
-  it("does not autosave while a VNC client is connected, and does once it leaves", async () => {
+  it("autosaves with a viewer connected, but not while the viewer reports input", async () => {
     vncClients = 1
     await winvm(
       "config",
       "-i",
       "t",
-      "autosave.idleMinutes=0.01",
+      "autosave.idleMinutes=0.05",
       "stow.enabled=false",
     )
     await watching()
-    await Bun.sleep(2500)
+    const activity = resolve(home, "instances", "t", "activity")
+    const typingUntil = Date.now() + 5000
+    while (Date.now() < typingUntil) {
+      writeFileSync(activity, "viewer input\n")
+      await Bun.sleep(300)
+    }
     expect(savesOf("auto")).toEqual([])
-    vncClients = 0
     await until("an autosave", () => savesOf("auto").length === 1)
   }, 45_000)
 
@@ -718,6 +722,23 @@ describe.skipIf(!ON_MAC)("what the watcher does for the user", () => {
     await Bun.sleep(5000)
     expect(savesOf("auto")).toEqual([])
     expect(watcherRow(await statusText())).toBe("not running")
+  }, 45_000)
+
+  it("rotates watch.log while it runs, once the log passes its limit", async () => {
+    await winvm(
+      "config",
+      "-i",
+      "t",
+      "autosave.enabled=false",
+      "stow.enabled=false",
+    )
+    await watching()
+    const log = resolve(p.dir, "watch.log")
+    writeFileSync(log, `${"x".repeat(1_000_001)}\n`)
+    await until("a rotated watch.log", () => existsSync(`${log}.1`))
+    expect(readFileSync(`${log}.1`, "utf8").length).toBeGreaterThan(1_000_000)
+    await until("a new watch.log", () => existsSync(log))
+    expect(readFileSync(log, "utf8").length).toBeLessThan(1_000_000)
   }, 45_000)
 
   it("stops for winvm watch --stop, and --status prints its state", async () => {

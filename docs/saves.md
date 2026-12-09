@@ -106,9 +106,9 @@ instance's disk file instead.
 ## Automatic saves and protection
 
 Automatic saves are taken once per idle stretch, after the machine has been
-quiet for the configured time, not periodically during a live session. A
-connected viewer, recent guest commands, or sustained CPU activity restarts
-that idle timer. Paused and asleep machines are left alone.
+quiet for the configured time, not periodically during a live session. Typing
+or pointing in the app's Windows screen, recent guest commands, or sustained
+CPU activity restarts that idle timer; an open window alone does not. Paused and asleep machines are left alone.
 
 The existing per-machine settings control whether autosave is enabled, how
 long it waits, and how many unprotected automatic saves it keeps:

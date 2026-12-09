@@ -588,6 +588,7 @@ export async function agentCmd(args: Args): Promise<number> {
             installed: s !== null,
             hostPort: s?.hostPort ?? null,
             health,
+            expectedVersion: agent.AGENT_VERSION,
           },
           null,
           2,
@@ -611,6 +612,10 @@ export async function agentCmd(args: Args): Promise<number> {
       `instance "${name}": agent v${String(health.version)} pid ${String(health.pid)} ${health.arch} session ${String(health.session)}, ` +
         `127.0.0.1:${String(s.hostPort)} -> guest :${String(agent.GUEST_PORT)}, up ${(health.uptimeMs / 1000).toFixed(0)} s`,
     )
+    if (health.version !== agent.AGENT_VERSION)
+      console.log(
+        `  out of date: this winvm expects v${String(agent.AGENT_VERSION)}; \`winvm agent -i ${name} connect\` updates it`,
+      )
     return 0
   }
   if (sub === "connect") return await connectCmd(name, args)

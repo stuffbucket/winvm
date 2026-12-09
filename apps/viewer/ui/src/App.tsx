@@ -10,6 +10,7 @@ import {
   GUEST_FOLDERS_IN_FINDER,
   type GuestShare,
   installedShells,
+  noteInput,
   onFileDrop,
   onMenu,
   openAccessibilitySettings,
@@ -60,6 +61,7 @@ import { OperationOverlay } from "./features/operation/OperationOverlay"
 import { Overview } from "./features/overview/Overview"
 import { Panel } from "./features/panel/Panel"
 import { ReferenceDialog } from "./features/reference/ReferenceDialog"
+import { InputNotes } from "./features/screen/activity"
 import { inputRule } from "./features/screen/input"
 import { Screen, type ScreenHandle } from "./features/screen/Screen"
 import { SettingsDialog } from "./features/settings/SettingsDialog"
@@ -162,6 +164,15 @@ export function App(): JSX.Element {
     text: string
   } | null>(null)
   const screen = useRef<ScreenHandle | null>(null)
+  const inputNotes = useMemo(() => {
+    const name = w.name
+    if (name === null) return null
+    return new InputNotes(() => {
+      noteInput(name).catch((error: unknown) => {
+        trace(`noting input for ${name} failed: ${errorMessage(error)}`)
+      })
+    })
+  }, [w.name])
 
   useEffect(() => {
     showWindow()
@@ -936,6 +947,7 @@ export function App(): JSX.Element {
                   waking={w.busy === "wake"}
                   onWake={wake}
                   overlay={pauseOverlay}
+                  onInput={() => inputNotes?.seen(Date.now())}
                 />
               ) : (
                 <Overview

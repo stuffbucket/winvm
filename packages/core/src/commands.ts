@@ -24,7 +24,7 @@ import {
   readOverrides,
   writeAssignments,
 } from "./config"
-import { diagnose, formatFindings } from "./diagnose"
+import { agentVersionFinding, diagnose, formatFindings } from "./diagnose"
 import { runningCommand } from "./display"
 import {
   appendEntry,
@@ -1723,7 +1723,12 @@ export async function diagnoseCmd(args: Args): Promise<number> {
     console.log(
       `unmounted ${dir}, left behind by a guest that is no longer running`,
     )
-  const findings = diagnose(name)
+  const findings = [...diagnose(name)]
+  const c = await agent.connect(name, { timeoutMs: 3000 })
+  const health = c === null ? null : await c.health().catch(() => null)
+  const stale =
+    health === null ? null : agentVersionFinding(name, health.version)
+  if (stale !== null) findings.push(stale)
   console.log(formatFindings(name, findings))
   return findings.some((f) => f.severity === "error") ? 1 : 0
 }

@@ -536,6 +536,9 @@ export const instanceUsage = (
 ): Promise<unknown> =>
   tauri().core.invoke<unknown>("instance_usage", { pid, instance })
 
+export const noteInput = (instance: string): Promise<void> =>
+  tauri().core.invoke<void>("note_input", { instance })
+
 export function trace(line: string): void {
   try {
     void tauri().core.invoke("trace", { line })

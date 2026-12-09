@@ -1,4 +1,5 @@
 mod about;
+mod activity;
 mod agent;
 mod checkpoints;
 mod close;
@@ -1057,6 +1058,7 @@ pub fn run() {
             agent::agent_fetch,
             checkpoints::checkpoint_image,
             usage::instance_usage,
+            activity::note_input,
             files_open,
             copy_text,
             read_text,
