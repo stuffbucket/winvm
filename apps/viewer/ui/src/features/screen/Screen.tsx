@@ -35,6 +35,7 @@ import { pixelRatio, watchPixelRatio } from "../../dpr"
 import { t } from "../../i18n"
 import type { Connection } from "../../model"
 import { ClipboardSync } from "./clipboard"
+import { FrameSettler } from "./frame"
 import { HeldSizes, keyVerdict } from "./held"
 import { GuestPointerRouter, releaseNoVncPointer } from "./input"
 import {
@@ -424,32 +425,20 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
 
     const display = conn._display
     const flip = display.flip.bind(display)
-    let flipped: Size | null = null
-    let flips = 0
-    let frameWait: ReturnType<typeof setTimeout> | undefined
-    const drawnAt = (size: Size): void => {
-      clearTimeout(frameWait)
+    const frames = new FrameSettler((size) => {
       clearTimeout(firstFrame)
       setPainted(true)
       setFb((cur) => (sameSize(cur, size) ? cur : size))
       if (resize === null) return
       if (resize.resizing) hold()
       resize.drawnAt(size)
-    }
+    }, FRAME_WAIT_MS)
     display.flip = (fromQueue?: boolean): void => {
       const deferred = fromQueue !== true && display._renderQ.length !== 0
       flip(fromQueue)
       if (deferred) return
       const size = { width: display._fbWidth, height: display._fbHeight }
-      if (size.width === 0 || size.height === 0) return
-      if (!sameSize(size, flipped)) {
-        flipped = size
-        flips = 1
-        clearTimeout(frameWait)
-        frameWait = setTimeout(() => {
-          drawnAt(size)
-        }, FRAME_WAIT_MS)
-      } else if (++flips === 2) drawnAt(size)
+      if (size.width > 0 && size.height > 0) frames.seen(size)
     }
 
     const onArea = (): void => {
@@ -554,7 +543,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
       stopWake?.()
       resize?.cancel()
       heldSizes.current?.cancel()
-      clearTimeout(frameWait)
+      frames.cancel()
       clearTimeout(firstFrame)
       clearTimeout(clipboardWait)
       window.removeEventListener("focus", onFocus)

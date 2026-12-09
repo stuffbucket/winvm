@@ -598,11 +598,15 @@ start-up (0.55–0.85 s, gone now it is kept running), then bun's.
 address and token (`winvm agent connect --json`, which also brings an older
 agent up to date), then calls `POST /display` itself, from Rust
 (`agent_fetch`), on every resize. While the window's edge is dragged it
-holds the last picture stretched over the view and asks nothing, unless the
-size has been still for 250 ms; it asks the moment the mouse is let go
+holds the last picture stretched over the view and asks nothing, however
+long the edge rests (each rest used to cost a resolution change and 1 to 4.5
+screens of repainting, measured with `scripts/measure-display.ts`); it asks
+the moment the mouse is let go
 (AppKit's end-of-live-resize notification), one request at a time with only
-the latest size queued, and draws 1:1 again once a frame has arrived at that
-size (or after 1.5 s, with whatever arrived). Release to 1:1, measured on
+the latest size queued, and draws 1:1 again once rendering at that size has been quiet for 150 ms
+(or after 1.5 s, with whatever arrived). The quiet period matters: noVNC's
+first flip at a new size can be the cleared framebuffer before update tiles
+arrive; treating that flip as drawn exposes a white frame on mouse release. Release to 1:1, measured on
 win11-arm64 through the app's own controller (`resize.ts`) with VNC and the
 agent as the app uses them: median 137 ms, at most 188 ms over 8 drags. The
 old path, a 300 ms wait then the CLI and a fresh helper, took a median of

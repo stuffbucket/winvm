@@ -107,7 +107,8 @@ describe("the screen's first picture", () => {
   const unpainted = (el: Element | null): boolean =>
     el?.classList.contains("screen__canvas--unpainted") ?? false
 
-  it("stays hidden after connecting until the first frame is drawn, and again for a new connection", () => {
+  it("stays hidden after connecting until the first frame is stable, and again for a new connection", () => {
+    jest.useFakeTimers()
     const { r, canvas } = mounted()
     const conn = FakeRFB.made[0]
     act(() => {
@@ -120,6 +121,11 @@ describe("the screen's first picture", () => {
       conn._display._fbHeight = 600
       conn._display.flip()
       conn._display.flip()
+      jest.advanceTimersByTime(149)
+    })
+    expect(unpainted(canvas())).toBe(true)
+    act(() => {
+      jest.advanceTimersByTime(1)
     })
     expect(unpainted(canvas())).toBe(false)
 
