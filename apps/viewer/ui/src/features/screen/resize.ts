@@ -1,5 +1,5 @@
-import type { Size, Timers } from "@winvm/displayfit"
-import { sameSize } from "@winvm/displayfit"
+import type { GuestGeometry, Size, Timers } from "@winvm/displayfit"
+import { sameGeometry, sameSize } from "@winvm/displayfit"
 
 export type ResizePhase = "settled" | "resizing"
 
@@ -10,16 +10,14 @@ export interface Settled {
 }
 
 export interface LiveResizeOptions {
-  request(size: Size): Promise<void>
+  request(geometry: GuestGeometry): Promise<void>
   onPhase(phase: ResizePhase, settled: Settled | null): void
   readonly timers?: Timers
   readonly now?: () => number
-  readonly stillMs?: number
   readonly idleMs?: number
   readonly settleMs?: number
 }
 
-const DEFAULT_STILL_MS = 250
 const DEFAULT_IDLE_MS = 120
 const DEFAULT_SETTLE_MS = 1500
 
@@ -32,9 +30,9 @@ const realTimers: Timers = {
 
 export class LiveResize {
   private live = false
-  private wanted: Size | null = null
+  private wanted: GuestGeometry | null = null
   private drawn: Size | null = null
-  private asked: Size | null = null
+  private asked: GuestGeometry | null = null
   private inFlight = false
   private again = false
   private phase: ResizePhase = "settled"
@@ -55,27 +53,23 @@ export class LiveResize {
     return this.phase === "resizing"
   }
 
-  want(size: Size): void {
-    this.wanted = size
+  want(geometry: GuestGeometry): void {
+    this.wanted = geometry
     if (!this.live) this.endedAt = this.now()
     this.clearStill()
     if (
       !this.inFlight &&
-      sameSize(size, this.asked) &&
-      sameSize(size, this.drawn)
+      sameGeometry(geometry, this.asked) &&
+      sameSize(geometry, this.drawn)
     ) {
       if (!this.live) this.settle(false)
       return
     }
     this.enter()
-    this.still = this.timers.set(
-      () => {
-        this.flush()
-      },
-      this.live
-        ? (this.o.stillMs ?? DEFAULT_STILL_MS)
-        : (this.o.idleMs ?? DEFAULT_IDLE_MS),
-    )
+    if (this.live) return
+    this.still = this.timers.set(() => {
+      this.flush()
+    }, this.o.idleMs ?? DEFAULT_IDLE_MS)
   }
 
   liveStart(): void {
@@ -103,21 +97,21 @@ export class LiveResize {
 
   flush(): void {
     this.clearStill()
-    const size = this.wanted
-    if (size === null) return
+    const geometry = this.wanted
+    if (geometry === null) return
     if (this.inFlight) {
       this.again = true
       return
     }
-    if (sameSize(size, this.asked)) {
+    if (sameGeometry(geometry, this.asked)) {
       this.maybeSettle()
       return
     }
-    this.asked = size
+    this.asked = geometry
     this.inFlight = true
     this.armSettle()
     this.o
-      .request(size)
+      .request(geometry)
       .catch(() => undefined)
       .finally(() => {
         this.inFlight = false
@@ -136,7 +130,10 @@ export class LiveResize {
 
   private maybeSettle(): void {
     if (this.phase !== "resizing" || this.live) return
-    if (sameSize(this.drawn, this.asked) && sameSize(this.asked, this.wanted))
+    if (
+      sameSize(this.drawn, this.asked) &&
+      sameGeometry(this.asked, this.wanted)
+    )
       this.settle(false)
   }
 

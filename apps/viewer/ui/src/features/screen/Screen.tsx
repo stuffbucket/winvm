@@ -1,9 +1,9 @@
 import {
   drawSize,
+  guestGeometryFor,
   guestSizeFor,
   type Size,
   sameSize,
-  scaleFor,
 } from "@winvm/displayfit"
 import * as KeyboardUtil from "@winvm/novnc/core/input/util.js"
 import RFB from "@winvm/novnc/core/rfb.js"
@@ -35,6 +35,7 @@ import { pixelRatio, watchPixelRatio } from "../../dpr"
 import { t } from "../../i18n"
 import type { Connection } from "../../model"
 import { ClipboardSync } from "./clipboard"
+import { FrameSettler } from "./frame"
 import { HeldSizes, keyVerdict } from "./held"
 import { GuestPointerRouter, releaseNoVncPointer } from "./input"
 import {
@@ -71,6 +72,7 @@ export interface ScreenHandle {
 type View = "connecting" | "connected" | "lost" | "refused"
 
 const FRAME_WAIT_MS = 150
+const FIRST_FRAME_LONGEST_MS = 1000
 
 const CLIPBOARD_CAPS_MS = 2000
 const CLIPBOARD_TEXT = 1
@@ -112,6 +114,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
   const [ratio, setRatio] = useState(dpr)
   const [phase, setPhase] = useState<ResizePhase>("settled")
   const [held, setHeld] = useState(false)
+  const [painted, setPainted] = useState(false)
   const { websocketPort, password } = connection
   const session = useMemo(
     () => ({ websocketPort, password, attempt }),
@@ -126,7 +129,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     if (resize === null || outer === null) return
     const r = outer.getBoundingClientRect()
     resize.reset()
-    resize.want(guestSizeFor({ width: r.width, height: r.height }, dpr()))
+    resize.want(guestGeometryFor({ width: r.width, height: r.height }, dpr()))
     resize.flush()
   }
   const askAgainRef = useRef(askAgain)
@@ -249,6 +252,8 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     let retry: ReturnType<typeof setTimeout> | undefined
     let stopWake: (() => void) | null = null
     setView("connecting")
+    setPainted(false)
+    let firstFrame: ReturnType<typeof setTimeout> | undefined
     const pointer = new GuestPointerRouter((point) => {
       if (conn === null) return
       const canvas = el.querySelector("canvas")
@@ -367,23 +372,23 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
 
     const resize = resizable
       ? new LiveResize({
-          request: async (size) => {
+          request: async (geometry) => {
             if (!connected || closing) return
             const sizes = heldSizes.current
-            if (sizes === null || !sizes.offer(size)) return
+            if (sizes === null || !sizes.offer(geometry)) return
             RFB.messages.setDesktopSize(
               conn._sock,
-              size.width,
-              size.height,
+              geometry.width,
+              geometry.height,
               conn._screenID ?? 0,
               conn._screenFlags ?? 0,
             )
             try {
-              await guestSize.current?.(size, scaleFor(dpr()))
+              await guestSize.current?.(geometry, geometry.scale)
               sizes.took()
             } catch (error) {
               console.warn("resizing the guest failed; asking again", error)
-              sizes.missed(size)
+              sizes.missed(geometry)
             }
           },
           onPhase: (next, settled) => {
@@ -420,30 +425,20 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
 
     const display = conn._display
     const flip = display.flip.bind(display)
-    let flipped: Size | null = null
-    let flips = 0
-    let frameWait: ReturnType<typeof setTimeout> | undefined
-    const drawnAt = (size: Size): void => {
-      clearTimeout(frameWait)
+    const frames = new FrameSettler((size) => {
+      clearTimeout(firstFrame)
+      setPainted(true)
       setFb((cur) => (sameSize(cur, size) ? cur : size))
       if (resize === null) return
       if (resize.resizing) hold()
       resize.drawnAt(size)
-    }
+    }, FRAME_WAIT_MS)
     display.flip = (fromQueue?: boolean): void => {
       const deferred = fromQueue !== true && display._renderQ.length !== 0
       flip(fromQueue)
       if (deferred) return
       const size = { width: display._fbWidth, height: display._fbHeight }
-      if (size.width === 0 || size.height === 0) return
-      if (!sameSize(size, flipped)) {
-        flipped = size
-        flips = 1
-        clearTimeout(frameWait)
-        frameWait = setTimeout(() => {
-          drawnAt(size)
-        }, FRAME_WAIT_MS)
-      } else if (++flips === 2) drawnAt(size)
+      if (size.width > 0 && size.height > 0) frames.seen(size)
     }
 
     const onArea = (): void => {
@@ -452,7 +447,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
         setRatio(dpr())
         return
       }
-      resize.want(guestSizeFor(measure(), dpr()))
+      resize.want(guestGeometryFor(measure(), dpr()))
       if (!resize.resizing) {
         setBox(measure())
         setRatio(dpr())
@@ -508,6 +503,9 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     conn.addEventListener("connect", () => {
       connected = true
       setView("connected")
+      firstFrame = setTimeout(() => {
+        setPainted(true)
+      }, FIRST_FRAME_LONGEST_MS)
       stopWake ??= keepRefreshing(
         conn._sock as WakeSock,
         () => connected && !closing && document.visibilityState === "visible",
@@ -515,7 +513,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
       startClipboard(performance.now())
       if (resize !== null) {
         resize.reset()
-        resize.want(guestSizeFor(measure(), dpr()))
+        resize.want(guestGeometryFor(measure(), dpr()))
         resize.flush()
       }
     })
@@ -545,7 +543,8 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
       stopWake?.()
       resize?.cancel()
       heldSizes.current?.cancel()
-      clearTimeout(frameWait)
+      frames.cancel()
+      clearTimeout(firstFrame)
       clearTimeout(clipboardWait)
       window.removeEventListener("focus", onFocus)
       observer.disconnect()
@@ -627,13 +626,12 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     >
       <div
         ref={target}
-        className={
-          exact === undefined
-            ? "screen__canvas"
-            : scaled
-              ? "screen__canvas screen__canvas--exact screen__canvas--scaled"
-              : "screen__canvas screen__canvas--exact"
-        }
+        className={cx(
+          "screen__canvas",
+          exact !== undefined && "screen__canvas--exact",
+          exact !== undefined && scaled && "screen__canvas--scaled",
+          !painted && "screen__canvas--unpainted",
+        )}
         style={exact}
       />
       {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas without tabIndex is not focusable; this one only holds the last frame while the guest resizes */}

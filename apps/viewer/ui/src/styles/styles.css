@@ -461,12 +461,24 @@ html[data-os="macos"] .toolbar {
   inset: 0 auto auto 0;
 }
 
+.screen__canvas--unpainted {
+  visibility: hidden;
+}
+
 .screen__canvas--exact canvas {
   image-rendering: pixelated;
 }
 
 .screen__canvas--scaled canvas {
   image-rendering: auto;
+}
+
+.screen__still {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .screen__held {

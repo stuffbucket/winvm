@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 
-import type { Size, Timers } from "@winvm/displayfit"
+import type { GuestGeometry, Size, Timers } from "@winvm/displayfit"
 
 import {
   LiveResize,
@@ -40,12 +40,15 @@ const flushPromises = async (): Promise<void> => {
 }
 
 const S = (width: number, height: number): Size => ({ width, height })
+const G = (width: number, height: number, scale = 100): GuestGeometry => ({
+  width,
+  height,
+  scale,
+})
 
-function setup(
-  o: { stillMs?: number; idleMs?: number; settleMs?: number } = {},
-) {
+function setup(o: { idleMs?: number; settleMs?: number } = {}) {
   const clock = new Clock()
-  const asked: Size[] = []
+  const asked: GuestGeometry[] = []
   const answers: (() => void)[] = []
   const phases: { phase: ResizePhase; settled: Settled | null }[] = []
   const r = new LiveResize({
@@ -70,48 +73,49 @@ describe("LiveResize", () => {
     const { clock, r, asked, last } = setup()
     r.liveStart()
     for (let w = 2000; w < 2400; w += 16) {
-      r.want(S(w, 1200))
+      r.want(G(w, 1200))
       await clock.tick(16)
     }
     expect(asked).toEqual([])
     expect(last()?.phase).toBe("resizing")
     r.liveEnd()
-    expect(asked).toEqual([S(2384, 1200)])
+    expect(asked).toEqual([G(2384, 1200)])
   })
 
-  it("asks mid-drag once the size has been still for 250 ms", async () => {
+  it("asks nothing while the edge is held, however long it rests", async () => {
     const { clock, r, asked } = setup()
     r.liveStart()
-    r.want(S(2000, 1200))
-    await clock.tick(249)
+    r.want(G(2000, 1200))
+    await clock.tick(10_000)
+    r.want(G(2100, 1200))
+    await clock.tick(10_000)
     expect(asked).toEqual([])
-    await clock.tick(1)
-    expect(asked).toEqual([S(2000, 1200)])
+    r.liveEnd()
+    expect(asked).toEqual([G(2100, 1200)])
   })
 
   it("asks after a short pause when nothing is being dragged (the panel, full screen)", async () => {
     const { clock, r, asked } = setup({ idleMs: 120 })
-    r.want(S(1600, 1000))
+    r.want(G(1600, 1000))
     await clock.tick(119)
     expect(asked).toEqual([])
     await clock.tick(1)
-    expect(asked).toEqual([S(1600, 1000)])
+    expect(asked).toEqual([G(1600, 1000)])
   })
 
   it("keeps one request out: sizes wanted meanwhile are coalesced to the latest", async () => {
     const { clock, r, asked, answer } = setup()
-    r.liveStart()
-    r.want(S(2000, 1200))
-    await clock.tick(250)
-    expect(asked).toEqual([S(2000, 1200)])
-    r.want(S(2100, 1200))
-    await clock.tick(250)
-    r.want(S(2200, 1200))
-    r.want(S(2300, 1200))
-    r.liveEnd()
-    expect(asked).toEqual([S(2000, 1200)])
+    r.want(G(2000, 1200))
+    await clock.tick(120)
+    expect(asked).toEqual([G(2000, 1200)])
+    r.want(G(2100, 1200))
+    await clock.tick(120)
+    r.want(G(2200, 1200))
+    r.want(G(2300, 1200))
+    await clock.tick(120)
+    expect(asked).toEqual([G(2000, 1200)])
     await answer()
-    expect(asked).toEqual([S(2000, 1200), S(2300, 1200)])
+    expect(asked).toEqual([G(2000, 1200), G(2300, 1200)])
     await answer()
     expect(asked).toHaveLength(2)
   })
@@ -120,7 +124,7 @@ describe("LiveResize", () => {
     const { clock, r, phases, answer } = setup()
     r.drawnAt(S(1920, 1200))
     r.liveStart()
-    r.want(S(2400, 1500))
+    r.want(G(2400, 1500))
     await clock.tick(30)
     r.liveEnd()
     await clock.tick(40)
@@ -139,27 +143,26 @@ describe("LiveResize", () => {
 
   it("settles as soon as the frame is drawn, before the guest's answer arrives", () => {
     const { r, last } = setup()
-    r.want(S(1600, 1000))
+    r.want(G(1600, 1000))
     r.flush()
     r.drawnAt(S(1600, 1000))
     expect(last()?.phase).toBe("settled")
   })
 
   it("does not settle while the edge is still held, even at the size asked for", async () => {
-    const { clock, r, last, answer } = setup()
+    const { r, last, answer } = setup()
     r.liveStart()
-    r.want(S(2000, 1200))
-    await clock.tick(250)
-    await answer()
+    r.want(G(2000, 1200))
     r.drawnAt(S(2000, 1200))
     expect(last()?.phase).toBe("resizing")
     r.liveEnd()
+    await answer()
     expect(last()?.phase).toBe("settled")
   })
 
   it("settles on what arrived when the size asked for never comes", async () => {
     const { clock, r, last, answer } = setup({ settleMs: 1500 })
-    r.want(S(6000, 3000))
+    r.want(G(6000, 3000))
     await clock.tick(120)
     r.drawnAt(S(5120, 2160))
     await answer()
@@ -172,11 +175,9 @@ describe("LiveResize", () => {
   })
 
   it("waits for the release before timing out a drag", async () => {
-    const { clock, r, last, answer } = setup({ settleMs: 1500 })
+    const { clock, r, last } = setup({ settleMs: 1500 })
     r.liveStart()
-    r.want(S(2000, 1200))
-    await clock.tick(250)
-    await answer()
+    r.want(G(2000, 1200))
     await clock.tick(5000)
     expect(last()?.phase).toBe("resizing")
     r.liveEnd()
@@ -186,36 +187,52 @@ describe("LiveResize", () => {
 
   it("asks nothing when the window comes back to the size the guest already is", async () => {
     const { clock, r, asked, last, answer } = setup()
-    r.want(S(1600, 1000))
+    r.want(G(1600, 1000))
     await clock.tick(120)
     await answer()
     r.drawnAt(S(1600, 1000))
     expect(last()?.phase).toBe("settled")
     r.liveStart()
-    r.want(S(1700, 1000))
+    r.want(G(1700, 1000))
     await clock.tick(50)
-    r.want(S(1600, 1000))
+    r.want(G(1600, 1000))
     r.liveEnd()
     await clock.tick(1000)
-    expect(asked).toEqual([S(1600, 1000)])
+    expect(asked).toEqual([G(1600, 1000)])
     expect(last()?.phase).toBe("settled")
   })
 
   it("asks again after a reset (a new connection), even for the same size", async () => {
     const { clock, r, asked, answer } = setup()
-    r.want(S(1600, 1000))
+    r.want(G(1600, 1000))
     await clock.tick(120)
     await answer()
     r.drawnAt(S(1600, 1000))
     r.reset()
-    r.want(S(1600, 1000))
+    r.want(G(1600, 1000))
     r.flush()
-    expect(asked).toEqual([S(1600, 1000), S(1600, 1000)])
+    expect(asked).toEqual([G(1600, 1000), G(1600, 1000)])
+  })
+
+  it("asks again when only Windows scale changes at the same framebuffer size", async () => {
+    const { clock, r, asked, answer, last } = setup()
+    r.want(G(3808, 2058, 150))
+    await clock.tick(120)
+    await answer()
+    r.drawnAt(S(3808, 2058))
+    expect(last()?.phase).toBe("settled")
+
+    r.want(G(3808, 2058, 200))
+    await clock.tick(120)
+    expect(asked).toEqual([G(3808, 2058, 150), G(3808, 2058, 200)])
+    await answer()
+    r.drawnAt(S(3808, 2058))
+    expect(last()?.phase).toBe("settled")
   })
 
   it("keeps going after a request fails", async () => {
     const clock = new Clock()
-    const asked: Size[] = []
+    const asked: GuestGeometry[] = []
     const r = new LiveResize({
       request: (size) => {
         asked.push(size)
@@ -225,11 +242,11 @@ describe("LiveResize", () => {
       timers: clock,
       now: () => clock.now,
     })
-    r.want(S(1600, 1000))
+    r.want(G(1600, 1000))
     r.flush()
     await flushPromises()
-    r.want(S(1700, 1000))
+    r.want(G(1700, 1000))
     r.flush()
-    expect(asked).toEqual([S(1600, 1000), S(1700, 1000)])
+    expect(asked).toEqual([G(1600, 1000), G(1700, 1000)])
   })
 })
