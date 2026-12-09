@@ -2,96 +2,40 @@
 
 ## [0.1.5](https://github.com/stuffbucket/winvm/compare/v0.1.4...v0.1.5) (2026-12-09)
 
-
 ### Features
 
-* **cli:** run the verbs that moved into winvm's service only there, starting it when none answers ([5fe1813](https://github.com/stuffbucket/winvm/commit/5fe1813224687182593f8f6a8d898229f3babda6))
-* **cli:** winvm version prints the version, build identity and pinned runtime ([0f972aa](https://github.com/stuffbucket/winvm/commit/0f972aae7cf75f42f994cc11256730f57831d213))
-* **core:** fold the idle watcher into winvm's service, and hand services over under the lease ([a443892](https://github.com/stuffbucket/winvm/commit/a443892ff7326f8dc86b1bc72dc9233b6eb266a5))
-* **core:** fold the watcher into the control service ([7e8eb9e](https://github.com/stuffbucket/winvm/commit/7e8eb9e9c878c9a96421a241e66291cace7ad5af))
-* **core:** let an op ask to be cancelled, not ended, when the Mac shuts down, and say why it was ([56e5505](https://github.com/stuffbucket/winvm/commit/56e5505613fbd8b6d52076e21d9d62653df92c3f))
-* **core:** let winvm's service run its own automatic ops and learn how each ended ([8d51720](https://github.com/stuffbucket/winvm/commit/8d5172088af98c3af9242d8141cedfe9fd7207dc))
-* **core:** protect a save from rotation, destroy, prune and replacement ([84eccda](https://github.com/stuffbucket/winvm/commit/84eccda07bd23b9a58b53e7bd924e5715c8788c0))
-* **core:** run the long verbs as ops and follow the app's close by op id ([aa073bb](https://github.com/stuffbucket/winvm/commit/aa073bb6122f45a6daaed3f30a56647b88e163b6))
-* **doctor:** list the VMs an older winvm started that still run unshielded, and how to protect each ([107f80a](https://github.com/stuffbucket/winvm/commit/107f80a31956fb2d5340f3b5bfc9a4d6804c22ad))
-* **keeper:** run every VM under the keeper and delete the paths for VMs without one ([7b50127](https://github.com/stuffbucket/winvm/commit/7b501277b17f93a6bb9cec1249cca0fa00a2f09b))
-* **keeper:** start every VM under winvm's keeper, and start none when no keeper is found ([fee18c2](https://github.com/stuffbucket/winvm/commit/fee18c2d176b16f72ff64e61bf78bdabc44a668b))
-* **release:** start the signed build and wait for that exact run ([c2de945](https://github.com/stuffbucket/winvm/commit/c2de94581d818dd934ff9c246e1a28bb2b51c63b))
-* **storybook:** a Storybook for the viewer, with a contrast audit and light/dark screenshots ([111a9bf](https://github.com/stuffbucket/winvm/commit/111a9bff1d710d62349c120047b8bf75d5f7d61b))
-* **storybook:** add component, viewer and canvas stories ([b18c65c](https://github.com/stuffbucket/winvm/commit/b18c65c7c6d50ed9bf1b3d2a7fc859b5830ee46e))
-* **storybook:** add Foundations stories and a token contrast audit that fails storybook:check ([2e58bdd](https://github.com/stuffbucket/winvm/commit/2e58bdd0b584fe57d46810884943c9d7826098ef))
-* **storybook:** fail the contrast audit on any color it neither measures nor exempts ([22578f2](https://github.com/stuffbucket/winvm/commit/22578f2cd631570bc02b7e1faa8424bf9b096a2e))
-* **storybook:** screenshot every story in light and dark for release review ([ea6f2ad](https://github.com/stuffbucket/winvm/commit/ea6f2ade86dfbaefe871242e9338ad4becc6df20))
-* **storybook:** show the built viewer windows through the render fakes ([a120f37](https://github.com/stuffbucket/winvm/commit/a120f37771f51c17bd62a908a3ecbb7021d848b8))
-* **viewer:** an About window in maximal's format, in winvm's own look ([e7b960f](https://github.com/stuffbucket/winvm/commit/e7b960f8c09dd8b46f91da825a896fa4c5007229))
-* **viewer:** an About window in maximal's format, in winvm's own look ([6c7f649](https://github.com/stuffbucket/winvm/commit/6c7f649697348a58c941d2dccbb50bb5816bb43a))
-* **viewer:** choose exact guest screen sizes from the macOS View menu ([f77e38a](https://github.com/stuffbucket/winvm/commit/f77e38a2923f234bc45eb8e9697ccc2d850e8a37))
-* **viewer:** exact screen-size presets and live resize geometry ([896aada](https://github.com/stuffbucket/winvm/commit/896aada86676507986e07a478cdf4f99b0f96ff8))
-* **viewer:** send macOS system shortcuts to Windows through a public event tap ([63edc47](https://github.com/stuffbucket/winvm/commit/63edc4780d546e50e33956d9b99a4d8019570716))
-* **viewer:** send macOS system shortcuts to Windows through a public event tap ([7564054](https://github.com/stuffbucket/winvm/commit/75640544c944ed162b3c2b158bd2c1e9a87c5316))
-* **viewer:** show the exact guest geometry while the window edge is held ([f183938](https://github.com/stuffbucket/winvm/commit/f183938c5cb22563022c8a8d4026feabd43eea66))
-* **viewer:** UI refresh — Checkpoints canvas, native menus and Settings ([68fc27c](https://github.com/stuffbucket/winvm/commit/68fc27cf85239bb0014977b3d705f93af0615353))
-* **watch:** say what the quiesce waits for ([2896c6a](https://github.com/stuffbucket/winvm/commit/2896c6a7dcb7acf1e0bc9bdb8d39d8a2ad2ed658))
+* Run lifecycle commands in each VM's keeper-supervised service, with durable operation IDs, serialized and cancellable work, safe stale-service handoff, and app-close recovery ([aa073bb](https://github.com/stuffbucket/winvm/commit/aa073bb6122f45a6daaed3f30a56647b88e163b6)).
+* Fold autosave, idle stow, clock sync, and watcher handoff into the control service, with safe shutdown and drive-remount recovery ([7e8eb9e](https://github.com/stuffbucket/winvm/commit/7e8eb9e9c878c9a96421a241e66291cace7ad5af)).
+* Require the keeper for every VM while preserving upgrade recovery for VMs started by older releases; `doctor` now identifies unshielded VMs and explains how to protect them ([7b50127](https://github.com/stuffbucket/winvm/commit/7b501277b17f93a6bb9cec1249cca0fa00a2f09b)).
+* Protect checkpoints from rotation, replacement, destroy, and prune. Removing a protected checkpoint now requires an explicit force option ([84eccda](https://github.com/stuffbucket/winvm/commit/84eccda07bd23b9a58b53e7bd924e5715c8788c0)).
+* Refresh the viewer with a full-screen checkpoint canvas, draggable cards and sections, editable details, restore and Finder actions, native Machine and View menus, Settings, machine notes, help, and host resource meters. Input routing, keep-awake, and diagnostics are also expanded ([68fc27c](https://github.com/stuffbucket/winvm/commit/68fc27cf85239bb0014977b3d705f93af0615353)).
+* Add a custom About window and `winvm version --json` output for the app version, build identity, CLI installation, VM count, and pinned runtime ([0f972aa](https://github.com/stuffbucket/winvm/commit/0f972aae7cf75f42f994cc11256730f57831d213), [6c7f649](https://github.com/stuffbucket/winvm/commit/6c7f649697348a58c941d2dccbb50bb5816bb43a), [57c6d14](https://github.com/stuffbucket/winvm/commit/57c6d14a0e01bee43e94339bd8a4f473583d43ba), [e18041c](https://github.com/stuffbucket/winvm/commit/e18041c51ebb5debf0a5d5d78b430784fdfa58f9), [ba3d02f](https://github.com/stuffbucket/winvm/commit/ba3d02fb86d3506d1386f9ef0bcc9ad888857de4)).
+* Send supported macOS system shortcuts to Windows through a Quartz event tap. The app asks for Accessibility permission and releases every captured key when capture ends ([7564054](https://github.com/stuffbucket/winvm/commit/75640544c944ed162b3c2b158bd2c1e9a87c5316), [36c8568](https://github.com/stuffbucket/winvm/commit/36c8568efceec12728587d208305a7c645a26438), [446302c](https://github.com/stuffbucket/winvm/commit/446302c3214ee1b36b9a6e8db26a94bcf57456de)).
+* Show exact normalized guest geometry during live resize and add exact guest screen-size presets to View > Screen Size ([896aada](https://github.com/stuffbucket/winvm/commit/896aada86676507986e07a478cdf4f99b0f96ff8)).
 
+### Bug fixes
 
-### Bug Fixes
+* Report remount outcomes correctly, stop remounting when macOS begins shutting down, and explain waits for an autosave or idle stow already in progress ([0f05e86](https://github.com/stuffbucket/winvm/commit/0f05e868f05dbbbfe1be2fda44eca14224fce121)).
+* Make guest-to-Mac and Mac-to-guest transfers atomic, harden recursive copies, and preserve clipboard ordering; the guest agent is now v14 so older guests receive the transfer and supervisor fixes ([b6b529e](https://github.com/stuffbucket/winvm/commit/b6b529ede3e1a8109aa9999feab0d1d18902c063), [c54f846](https://github.com/stuffbucket/winvm/commit/c54f8467e9c77e26e43bf919c88a8c8a307e3253), [8c464a8](https://github.com/stuffbucket/winvm/commit/8c464a81eae3f1a352eb840acf45f4a1045ece33)).
+* Let CLI-only and source installs download the signed v0.1.4 keeper instead of reporting that no keeper is installed ([e9e87f2](https://github.com/stuffbucket/winvm/commit/e9e87f2cf7b3dc088eee69a653a4f03647dbe090)).
+* Fix long-running VMs so an open viewer no longer blocks idle saves, short host sleeps trigger timely clock checks, failed clock syncs retry, logs rotate while running, and stale guest agents are reported ([6ce1396](https://github.com/stuffbucket/winvm/commit/6ce139667e549359a816372b179c0939a8d4a878), [05bfef2](https://github.com/stuffbucket/winvm/commit/05bfef28b13a992ec77e5b84a38501081796ed82)).
+* Switch machines without flashing the overview or painting the desktop tile by tile, and hold a stable frame through resize until its replacement arrives ([203ac83](https://github.com/stuffbucket/winvm/commit/203ac833c3559fcc8f3c3b5946b60ce1e895fcb3), [a5025e1](https://github.com/stuffbucket/winvm/commit/a5025e1cf76b28e55495b2cc02ff2d5c641ad14e), [c628b4a](https://github.com/stuffbucket/winvm/commit/c628b4abc838ea574e87742d249de2aa1c62c6dd), [7e76e79](https://github.com/stuffbucket/winvm/commit/7e76e79f87dbb3e28f180954e12cd15d9eff9d21), [3aa64da](https://github.com/stuffbucket/winvm/commit/3aa64da7a5ad65c86a312fab558263a512fb5d2f)).
+* Update Rust dependencies for RUSTSEC-2026-0592, RUSTSEC-2026-0594, and three serde_json advisories including RUSTSEC-2026-0650. Replace the yanked `pin-project-lite` 0.2.17 ([fcb7451](https://github.com/stuffbucket/winvm/commit/fcb7451230ee55d6d530467963921d912be3a51e), [9a09485](https://github.com/stuffbucket/winvm/commit/9a094850a9d3d974204af270944699eaaa554ca8), [2867595](https://github.com/stuffbucket/winvm/commit/286759562cdfcbad0f3c5d6b7f328b0a4ae8370d), [d5d4f73](https://github.com/stuffbucket/winvm/commit/d5d4f7373c5d288ba2e1e341ff92e5e21f40faa3)).
+* Show the "Opening ... in Finder" notice when it is the only notice ([333b849](https://github.com/stuffbucket/winvm/commit/333b84981def2c0f8bf014f8b6d34837027ada11)).
 
-* **agent:** say when the guest's agent is older than this winvm expects ([05bfef2](https://github.com/stuffbucket/winvm/commit/05bfef28b13a992ec77e5b84a38501081796ed82))
-* **cli:** answer verbs on a stopped VM again, create new instances through the service, and stop or stow a running VM even when no service takes it ([cbcd8b2](https://github.com/stuffbucket/winvm/commit/cbcd8b2116f4278981c409203abf6c30041b7525))
-* **cli:** wait for a stopping service only until its process has gone or another service holds the instance, and never for kill ([04805df](https://github.com/stuffbucket/winvm/commit/04805df41a08f24dc2e847c9e66b3c6bb7c4e7bc))
-* **core:** bump the guest agent to 13 so guests on 12 pick up atomic uploads and link marking ([c54f846](https://github.com/stuffbucket/winvm/commit/c54f8467e9c77e26e43bf919c88a8c8a307e3253))
-* **core:** bump the guest agent to 14, since main's transfer hardening took 13 and this branch's supervisor changes need a reinstall too ([8c464a8](https://github.com/stuffbucket/winvm/commit/8c464a81eae3f1a352eb840acf45f4a1045ece33))
-* **core:** meet the lint gate in recursive copies and their tests ([c5f0022](https://github.com/stuffbucket/winvm/commit/c5f0022b0ebe9b89e3bbe6ce49640d22c95e417b))
-* **core:** say Windows is stopped, and what starts it, when the service refuses a launch (R2-M3) ([1241b54](https://github.com/stuffbucket/winvm/commit/1241b5443b40b5d978ee24edcaec32732745f7c7))
-* **core:** settle the phase 7 review's remaining minors ([0f05e86](https://github.com/stuffbucket/winvm/commit/0f05e868f05dbbbfe1be2fda44eca14224fce121))
-* **core:** turn the watcher off through the service, which waits for its autosave or stow, and leave a failed idle stow's remount to the user's session ([618c775](https://github.com/stuffbucket/winvm/commit/618c775315702c4455d568c296c43f9526b0a046))
-* **deps:** update cookie to 0.18.3 for RUSTSEC-2026-0594 ([842c9be](https://github.com/stuffbucket/winvm/commit/842c9be1570f78b3667dfbc07c38dfa4c507825b))
-* **deps:** update cookie to 0.18.3 for RUSTSEC-2026-0594 ([9a09485](https://github.com/stuffbucket/winvm/commit/9a094850a9d3d974204af270944699eaaa554ca8))
-* **deps:** update serde_json to 1.0.157 for RUSTSEC-2026-0650 and its two siblings ([2867595](https://github.com/stuffbucket/winvm/commit/286759562cdfcbad0f3c5d6b7f328b0a4ae8370d))
-* **deps:** update the yanked pin-project-lite 0.2.17 to 0.2.19 ([d5d4f73](https://github.com/stuffbucket/winvm/commit/d5d4f7373c5d288ba2e1e341ff92e5e21f40faa3))
-* **deps:** update url to 2.5.9 for RUSTSEC-2026-0592 ([2329edd](https://github.com/stuffbucket/winvm/commit/2329edd86dd0af56cd7adefb3514886edbaa60c7))
-* **deps:** update url to 2.5.9 for RUSTSEC-2026-0592 ([f7e7006](https://github.com/stuffbucket/winvm/commit/f7e700611d6ce363130f29446c092e502cea6003))
-* **deps:** update url to 2.5.9 for RUSTSEC-2026-0592 ([5a59670](https://github.com/stuffbucket/winvm/commit/5a5967020032d785cde39b895c5f7803d825d5ac))
-* **deps:** update url to 2.5.9 for RUSTSEC-2026-0592 ([fcb7451](https://github.com/stuffbucket/winvm/commit/fcb7451230ee55d6d530467963921d912be3a51e))
-* file transfers never leave a half-written file, and the clipboard keeps its order ([b6b529e](https://github.com/stuffbucket/winvm/commit/b6b529ede3e1a8109aa9999feab0d1d18902c063))
-* **files:** cut a remount short when the Mac begins shutting down ([be11225](https://github.com/stuffbucket/winvm/commit/be112256313480fde87923927159ee07679e807a))
-* **files:** make files remount exit non-zero when it mounted nothing that was pending ([9125bc9](https://github.com/stuffbucket/winvm/commit/9125bc940f4275d8bc0ba433c18131a88b9c9331))
-* **host:** name the pinned keeper in how to get one, and let create, adopt and setup run without a keeper ([7b59351](https://github.com/stuffbucket/winvm/commit/7b593514df26f6876b7925109b4494fcd20b2137))
-* **lifecycle:** record bringing a service up as a reconcile, so a start that then fails keeps status's account ([f27bd92](https://github.com/stuffbucket/winvm/commit/f27bd9284f3e8a1b489ef4cfe0c0a5c1ffe16004))
-* make the magic-number ratchet value-aware ([4613438](https://github.com/stuffbucket/winvm/commit/4613438fe010d8251e5c20f3c18f886d2de4661c))
-* **ops:** answer an op before its first step runs, so a slow start can't time its client out ([debec15](https://github.com/stuffbucket/winvm/commit/debec15aa7b56da4251eb8558175c563ad630c6b))
-* **ops:** never start the handler of an op that was ended while its acceptance went out ([ae3d9e1](https://github.com/stuffbucket/winvm/commit/ae3d9e131f7cee8f25e7f23e4c954d03356e73e8))
-* **release:** fail the publish job when the release cannot be read ([df42c9f](https://github.com/stuffbucket/winvm/commit/df42c9ff1cc89c9e6221b72ead6e42b34b4d8280))
-* **savecmds:** let the watcher's own idle stow run in the service without waiting on that watcher ([595792a](https://github.com/stuffbucket/winvm/commit/595792af7d4d9b61fc049003de85e85d93dce9a2))
-* **saves:** refuse load, rewind, golden reset and stow before touching Windows when no keeper is found ([6387c73](https://github.com/stuffbucket/winvm/commit/6387c735a567978baed3016bb37f752221cbce5b))
-* **saves:** say a stopped instance is not running before asking for a keeper to stow it ([2b7959c](https://github.com/stuffbucket/winvm/commit/2b7959c76cb2fef0321bc451436bdcf895a7d714))
-* **servicectl:** know a control service by the exact start its record names, and never take pid 1 for one ([cfedd34](https://github.com/stuffbucket/winvm/commit/cfedd342ade0cbb7365b17ab45635844ac52cd71))
-* **status:** read a running VM's keeper standing when no runtime is installed ([b081fa0](https://github.com/stuffbucket/winvm/commit/b081fa0af4877c8f2cd3014228f43e4a592a4c11))
-* **status:** still say QEMU ended unexpectedly after a stow the service refused ([4b223ad](https://github.com/stuffbucket/winvm/commit/4b223ad2cd3fa089df2df3d9214e8ba9658f0723))
-* **storybook:** describe each measured color by what winvm uses it for ([babc533](https://github.com/stuffbucket/winvm/commit/babc533fbc2a0354ecf3079b91114c0e6a697ee2))
-* **storybook:** make the icon gallery fail when it finds no icons, and show every token ([08a7923](https://github.com/stuffbucket/winvm/commit/08a7923cd07624db427ac50e68c72fb36d845698))
-* **storybook:** never let storybook:shots delete what it didn't write ([27d8d2b](https://github.com/stuffbucket/winvm/commit/27d8d2be34116698bc5e26130b1e0094bdb95cf9))
-* **storybook:** never write through a symlink in the shots folder, and say where --out resolves ([48b9483](https://github.com/stuffbucket/winvm/commit/48b9483d51ee32996e289b7013dc9812b87d7f4b))
-* **storybook:** take window sizes from the Tauri sources and confirm each window state ([d6d11ae](https://github.com/stuffbucket/winvm/commit/d6d11ae41b9cd643bf575c07b7d2b5c4a859f7d3))
-* **viewer:** About reads its details again when it comes forward ([ba3d02f](https://github.com/stuffbucket/winvm/commit/ba3d02fb86d3506d1386f9ef0bcc9ad888857de4))
-* **viewer:** ask the guest for a new size once per drag, when the edge is let go ([c628b4a](https://github.com/stuffbucket/winvm/commit/c628b4abc838ea574e87742d249de2aa1c62c6dd))
-* **viewer:** go past a close note the app cannot read, and forget it once dismissed (R2-M1) ([eae868e](https://github.com/stuffbucket/winvm/commit/eae868e3dc7dc26a7d642df31e187dc92776de85))
-* **viewer:** hold the last frame over the view while resizing, not at its pixel size in a corner ([a5025e1](https://github.com/stuffbucket/winvm/commit/a5025e1cf76b28e55495b2cc02ff2d5c641ad14e))
-* **viewer:** keep the About window on the app's own pages, off the main thread ([e18041c](https://github.com/stuffbucket/winvm/commit/e18041c51ebb5debf0a5d5d78b430784fdfa58f9))
-* **viewer:** keep the held frame until the replacement frame stops arriving ([7e76e79](https://github.com/stuffbucket/winvm/commit/7e76e79f87dbb3e28f180954e12cd15d9eff9d21))
-* **viewer:** let the keyboard tap give the keyboard back by itself ([36c8568](https://github.com/stuffbucket/winvm/commit/36c8568efceec12728587d208305a7c645a26438))
-* **viewer:** mount the guest's drives again when one of winvm's own ops leaves that to a client ([b6ee5a4](https://github.com/stuffbucket/winvm/commit/b6ee5a452f67ea8c1da84464f13be255310be10c))
-* **viewer:** release every key the tap took, on the Mac's side of each modifier ([446302c](https://github.com/stuffbucket/winvm/commit/446302c3214ee1b36b9a6e8db26a94bcf57456de))
-* **viewer:** sample and deduplicate framebuffer size and Windows scale together ([3aa64da](https://github.com/stuffbucket/winvm/commit/3aa64da7a5ad65c86a312fab558263a512fb5d2f))
-* **viewer:** show a shared-folder setup that brought Windows back busy as done, with its warning as a notice (R2-M2) ([58f7c9a](https://github.com/stuffbucket/winvm/commit/58f7c9a4c412e4983fe88c3982d5bff5dc74c089))
-* **viewer:** show the "Opening … in Finder" banner when it is the only one ([333b849](https://github.com/stuffbucket/winvm/commit/333b84981def2c0f8bf014f8b6d34837027ada11))
-* **viewer:** show the About window after a delay even if its page fails ([57c6d14](https://github.com/stuffbucket/winvm/commit/57c6d14a0e01bee43e94339bd8a4f473583d43ba))
-* **viewer:** switch machines without flashing the overview or drawing the desktop in pieces ([ad4f681](https://github.com/stuffbucket/winvm/commit/ad4f681a85dba725919bbe4bb629cbd22769914d))
-* **viewer:** switch machines without flashing the overview or drawing the desktop in pieces ([203ac83](https://github.com/stuffbucket/winvm/commit/203ac833c3559fcc8f3c3b5946b60ce1e895fcb3))
-* **watch:** idle saves for open windows, short sleeps, clock retries, log size ([6ce1396](https://github.com/stuffbucket/winvm/commit/6ce139667e549359a816372b179c0939a8d4a878))
-* **watch:** idle saves with the app open, short host sleeps, clock retries, log size, stale agent ([caeb6c0](https://github.com/stuffbucket/winvm/commit/caeb6c050ffddc594cde046fd3cd29e1d67b1914))
-* **watch:** keep an older watcher's watch.pid, and keep waiting out its save, while ps can't read it ([bde2a12](https://github.com/stuffbucket/winvm/commit/bde2a120e1901ec6894d258e03fa763a3d019080))
-* **watch:** stop an older winvm's watcher process again, and know it by when it wrote watch.pid ([556646a](https://github.com/stuffbucket/winvm/commit/556646a20cbd6884e95b16a97a707ca96e250834))
+### Compatibility and operations
+
+* Every VM now requires winvm's keeper. Existing VMs started by older releases retain stop, stow, kill, and adoption recovery paths; `WINVM_KEEPER=off` and detached keeper-less launches are no longer supported.
+* `winvm watch` now enables watching and returns immediately; the old blocking `--interval` behavior is no longer supported.
+* The guest agent moves from v11 to v14. `winvm agent status` and `winvm diagnose` report an older agent and the command that updates it.
+* Save protection is additive metadata; existing saves remain compatible and read as unprotected.
+* Sending macOS system shortcuts to Windows requires Accessibility permission. A Developer ID-signed update keeps the existing grant.
+* The pinned QEMU/runtime version remains 11.1.2-2; there is no saved-state compatibility bump in this release.
+
+### Developer and release tooling
+
+* Add Storybook coverage for the viewer and canvas, an enforced contrast audit, and light/dark screenshots for release review ([111a9bf](https://github.com/stuffbucket/winvm/commit/111a9bff1d710d62349c120047b8bf75d5f7d61b)).
+* Replace the old multi-workflow release with one run that creates the tag and draft, waits for the exact signed builder run, checks the nine-asset set, and publishes last. The pipeline passed a full private rehearsal before this release ([4d3ee91](https://github.com/stuffbucket/winvm/commit/4d3ee9181ab1a80afd0af42937c86ace539819e4), [c2de945](https://github.com/stuffbucket/winvm/commit/c2de94581d818dd934ff9c246e1a28bb2b51c63b), [df42c9f](https://github.com/stuffbucket/winvm/commit/df42c9ff1cc89c9e6221b72ead6e42b34b4d8280)).
 
 ## [0.1.4](https://github.com/stuffbucket/winvm/compare/v0.1.3...v0.1.4) (2026-11-18)
 
