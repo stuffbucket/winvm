@@ -155,6 +155,14 @@ Start with `winvm diagnose -i <name>`. It reads the instance's files and
 explains what went wrong. The troubleshooting section of
 [How the VM is configured](windows-vm-qemu.md) covers more.
 
+If the problem remains, run these commands and include their output in a
+[GitHub issue](https://github.com/stuffbucket/winvm/issues):
+
+```sh
+winvm version --json
+winvm diagnose -i <name>
+```
+
 If a running machine stops answering the mouse or keyboard, run
 `winvm diagnose -i <name> --input` while it is happening. It asks QEMU
 (read-only, nothing is sent to the guest) whether the monitor answers quickly
@@ -182,10 +190,6 @@ watcher also logs `host: this tick came N s late` when the whole Mac stood
 still for more than a couple of seconds (a brief sleep freezes QEMU and the
 guest with it), and an autosave waits while you are using the Mac's keyboard or
 mouse, because saving stops the guest for about 1.5 s.
-
-If `setup` or `build` says the guest tools ISO doesn't match its pin, UTM has
-published a new build. Review it, then update `TOOLS_SHA256` in
-`packages/core/src/host.ts`.
 
 Linaro's guide is the closest upstream match for this setup:
 <https://linaro.atlassian.net/wiki/spaces/WOAR/pages/28914909194/windows-arm64+VM+using+qemu-system>
