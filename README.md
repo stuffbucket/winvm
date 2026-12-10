@@ -21,7 +21,8 @@ copies of it, run commands in them, and save and restore them in seconds.
 [Releases](https://github.com/stuffbucket/winvm/releases) and drag winvm to
 Applications. The app includes QEMU. To use `winvm` in a terminal, choose
 **winvm → Install Command Line Tool…**, which links `~/.local/bin/winvm` to
-the app's copy. **Help → winvm Command Reference** lists the commands.
+the app's copy. **Help → winvm Command Reference** lists the commands. The app
+checks for signed updates at launch and from **winvm → Check for Updates…**.
 
 **From source.** Install [mise](https://mise.jdx.dev), then in this
 repository:
@@ -87,10 +88,8 @@ you set it.
   `winvm mcp install claude-code` (or the app's "Use with Claude" button)
 - [The in-guest agent](docs/agent.md), [driving app UI](docs/gui.md),
   [Claude computer use](docs/cua.md)
-- [How the VM is configured, and why](docs/windows-vm-qemu.md): read before
-  changing `packages/core/src/qemu.ts` or `packages/core/assets/`
-- [Releasing](docs/release-runbook.md)
 
+<!-- site:hide:start -->
 ## Development
 
 The repository is a pnpm and Turborepo workspace. The library is
@@ -104,7 +103,9 @@ everything without a VM.
 See [Development](docs/development.md) for prerequisites, side effects,
 advanced commands, and verification. [AGENTS.md](AGENTS.md) points agents
 to `winvm-mise` for development tasks and `winvm-release` for release
-operations.
+operations. Read [How the VM is configured, and why](docs/windows-vm-qemu.md)
+before changing `packages/core/src/qemu.ts` or `packages/core/assets/`.
+<!-- site:hide:end -->
 
 ## License
 

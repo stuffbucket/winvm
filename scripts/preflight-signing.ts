@@ -128,7 +128,7 @@ if (import.meta.main) {
   const policy = fetchPolicy()
   if ("skipped" in policy) {
     console.log(
-      `::warning::Builder policy not checked: ${policy.skipped}. Check it by hand: bun scripts/preflight-signing.ts (logged in to GitHub as a maintainer).`,
+      `::warning::Builder policy not checked: ${policy.skipped}. Run this command locally with a GitHub login that can read macos-builder.`,
     )
   } else {
     const problems = policyProblems(config, policy.text)
@@ -143,7 +143,7 @@ if (import.meta.main) {
   for (const f of failures) console.error(`::error::${f}`)
   if (failures.length > 0) {
     console.error(
-      "Fix: bun apps/viewer/scripts/sign-list.ts --write <winvm.app> for the config, then get the policy in stuffbucket/macos-builder to match (docs/release-runbook.md, Changing the runtime) BEFORE the release PR merges.",
+      "Fix: update the config with bun apps/viewer/scripts/sign-list.ts --write <winvm.app>, then get the policy in stuffbucket/macos-builder to match before the release PR merges.",
     )
     process.exit(1)
   }

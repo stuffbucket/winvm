@@ -45,16 +45,13 @@ mise exec -- pnpm run winvm doctor
 
 Guest prerequisites are separate. `winvm setup` downloads the runtime, guest tools ISO, and PowerShell MSI; `--no-media` skips media. Only the Windows ISO is manual: `--iso <path>`, `WINVM_ISO`, or an ARM64 ISO under `~/vm` / `~/isos` (not an implicit Downloads scan). See [Setting up](setup.md). Do not run setup/provisioning just to perform source checks.
 
-## Safety and checkout scope
+## Checkout scope
 
-- Pass `-i <authorized-name>` on every instance command. Never operate the person's `default` or `pi` instances. Do not create/start a scratch Windows instance without authorization.
-- Preserve unrelated changes; never stash. Do not commit or push without a request.
-- A worktree can start from `main` rather than the active feature branch: inspect its HEAD and status before editing. Do not blindly merge patches using a stale base.
-- One build per checkout. Cargo targets, sidecars, UI `dist`, and the native bundle are shared outputs. Serialize builds and render jobs that write them.
-- Read [Windows VM/QEMU design](windows-vm-qemu.md) before editing `qemu.ts` or provisioning assets. Hardware arguments participate in saved-state compatibility; do not change them underneath old saves.
-- Stop only processes this operation started or an exact local build the user authorized quitting. Never use an unqualified `pkill winvm`.
-- Never retry a denied action via another tool or agent.
-- Native fixture-backed windows must be visibly labeled as tests in both title and UI **before showing**, explained, isolated, and closed after verification. Prefer headless fixture renders for layout. Screenshot pixels are raster; text, icons, and decorative SVG wallpaper remain DOM/vector content.
+Each checkout has its own dependencies, but Cargo targets, sidecars, UI `dist`,
+and the native bundle are shared outputs within that checkout. Run one build at
+a time and serialize render jobs that write those outputs. Read [Windows VM/QEMU
+design](windows-vm-qemu.md) before editing `qemu.ts` or provisioning assets;
+hardware arguments participate in saved-state compatibility.
 
 ## Running the correct CLI checkout
 
@@ -84,7 +81,9 @@ For one file, enter its package and run `mise exec -- bun test <test-path>`. Vie
 
 Lockfile policy check: `mise exec -- bun apply-pnpm-tarball-policy.mjs --check`. The policy and its upstream provenance are recorded in `pnpm-workspace.yaml`; do not rewrite shard URLs by hand.
 
-Always check exit status. Report the actual failing command and errors; focused success does not mean the full gate passed. Do not remove tests or regenerate tracked assets to conceal failures. Generated build caches are normal, but check-only operations should not edit tracked source.
+Always check exit status. A focused pass does not mean the full gate passed.
+Generated build caches are normal, but check-only operations should not edit
+tracked source.
 
 ## Native Mac app
 
@@ -107,15 +106,15 @@ mise -C apps/viewer exec -- pnpm run app
 apps/viewer/src-tauri/target/release/bundle/macos/winvm.app
 ```
 
-**Before replacement:** inspect the bundle and whether that exact copy is running. Confirm replacement/quit when not already authorized. Quit only that local copy. Never overwrite `/Applications/winvm.app` implicitly.
+**Before replacement:** inspect the bundle and whether that exact copy is
+running. Quit only that local copy. Never overwrite `/Applications/winvm.app`
+implicitly.
 
 **No version argument locally.** `build-app.ts <version>` rewrites `tauri.conf.json` and belongs to the release flow. Do not bypass runtime, bundle-version, or signing-list failures.
 
 The native launcher is `Contents/MacOS/winvm-viewer`; the CLI sidecar is `Contents/MacOS/winvm`. Core resources live under `Contents/Resources/winvm/packages/core`, and the staged runtime under `Contents/Resources/runtime`. The app can find its bundled runtime without the user's runtime cache.
 
 `dev` uses `open -n` with the local bundle path so it does not select an installed copy. It does not rebuild or update the bundle's embedded UI. For stderr, the exact bundle's `Contents/MacOS/winvm-viewer` can be launched directly. Do not assume state-isolation environment variables reach a sidecar without verifying them.
-
-After launching, interact with the actual UI and inspect a screenshot when verifying appearance. Do not start a VM simply to get a live screen. Report whether the artifact predates source changes. Close temporary review windows; the app quitting does not imply its VMs stopped.
 
 A turnkey live native development-server workflow is not provided. Ad-hoc `tauri dev` server/config overrides are not the standard recipe here. Preexisting native-fullscreen acceptance, real devices/clipboard flows, and self-update behavior require their own explicit verification; successful fixture checks or a build do not establish them.
 
@@ -173,9 +172,11 @@ mise run storybook:shots -- --out <dir>   # static build, then every story in li
 
 `storybook:shots` drives Playwright's WebKit from the package's own pinned `playwright` (browsers: `mise -C packages/storybook exec -- pnpm exec playwright install webkit`), writes `<dir>/{light,dark}/<story-id>.png` plus `index.html` and `index.md`, and fails if any story fails to render or play. A relative `--out` is taken from where pnpm or bun was run (the repository root for `mise run` and `bun run`). It only ever replaces its own `light/`, `dark/` and `index.*`, marks the directory it writes, and refuses the home directory, the repository, the Storybook package, any directory containing one of those, and a non-empty directory holding anything it didn't write. `--match '<glob>'` retakes only matching story ids and keeps the rest; `--help` lists the options. `storybook` and `storybook:build` rebuild `apps/viewer/dist` before staging it, so serialize them with the render scripts. Story fixtures come from the render fakes through the viewer's own parsers; add a state to the fakes rather than a second fixture set.
 
-## Authorized real-guest operations
+## Real-guest development recipes
 
-A Windows image is built once; instances use separate copy-on-write overlays backed by the read-only base. State is per-instance, but settings, runtime cache, and some host resources are shared. The following are examples only, not permission to execute:
+A Windows image is built once; instances use separate copy-on-write overlays
+backed by the read-only base. State is per-instance, but settings, runtime cache,
+and some host resources are shared. Use an explicit instance name:
 
 ```sh
 winvm create -i dev-topic
@@ -192,11 +193,12 @@ winvm mcp -i dev-topic
 winvm diagnose -i dev-topic
 ```
 
-`stop`/`destroy` and save/restore operations are separate mutations requiring authorization. Never use the omitted-instance default. Do not use global `prune`, `rmi`, `web --stop`, or Time Machine operations as cleanup for one test.
+Do not use global `prune`, `rmi`, `web --stop`, or Time Machine operations as
+cleanup for one test.
 
 An isolated `WINVM_HOME` has no base image. A symlink to a real image has not been established as a supported acceptance recipe; do not invent one. Setting `WINVM_HOME` alone does **not** isolate settings and notes: set `XDG_CONFIG_HOME` and `XDG_DATA_HOME` as needed. Moving `XDG_DATA_HOME` also moves the runtime cache; use an explicitly verified `WINVM_RUNTIME` path if needed.
 
-Real-guest scenario entrypoint, only for an authorized scratch instance:
+Real-guest scenario entrypoint for a disposable instance:
 
 ```sh
 WINVM_RUNTIME=<verified-runtime-path> bun scripts/scenarios/run.ts -i dev-scen --only pause,resize --hold 60 --out <dir>

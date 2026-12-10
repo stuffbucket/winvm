@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import starlight from "@astrojs/starlight"
 import { defineConfig } from "astro/config"
 
-import { docOrder, MAINTAINER_DOCS } from "./scripts/generate.mjs"
+import { docOrder } from "./scripts/generate.mjs"
 import tableFocus from "./scripts/table-focus.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -34,11 +34,7 @@ export default defineConfig({
         "./src/styles/tables.css",
         "./src/styles/header.css",
       ],
-      sidebar: [
-        { label: "Overview", link: "/" },
-        ...docOrder(root),
-        { label: "Maintainers", collapsed: true, items: MAINTAINER_DOCS },
-      ],
+      sidebar: [{ label: "Overview", link: "/" }, ...docOrder(root)],
     }),
   ],
 })

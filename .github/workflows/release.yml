@@ -16,7 +16,8 @@ name: Release
 # touched again.
 #
 # Rehearsal: run this workflow by hand with `rehearse_tag` set to a pre-release
-# tag (see docs/release-runbook.md). It does everything above for that tag
+# tag. The approval boundary and cleanup are in
+# .claude/skills/winvm-release/SKILL.md. It does everything above for that tag
 # except publish, and leaves a draft to delete.
 
 on:
@@ -116,8 +117,9 @@ jobs:
 
   # The release PR is opened with GITHUB_TOKEN, whose pushes trigger nothing, so
   # run CI for its exact head commit by hand: only when release-please created
-  # or moved it, or when force_ci asks again. (A GitHub App token would make
-  # `pull_request` CI run normally; see docs/release-runbook.md.)
+  # or moved it, or when force_ci asks again. A GitHub App token would make
+  # `pull_request` CI run normally, but would put that key within reach of every
+  # push to main.
   release-pr-ci:
     needs: release-please
     if: inputs.rehearse_tag == ''
