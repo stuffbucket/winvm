@@ -831,9 +831,17 @@ mod tests {
             None,
         );
         match got.expect("ready") {
-            Finished::Ready { output, child, .. } => {
+            Finished::Ready {
+                output,
+                child,
+                mut events,
+            } => {
                 assert_eq!(output.stdout, "serving on 127.0.0.1:7000\n  token abc\n");
                 assert_eq!(child.pid, 4242);
+                assert!(matches!(
+                    events.try_recv(),
+                    Ok(CommandEvent::Stdout(bytes)) if bytes == line("later")
+                ));
             }
             Finished::Exited(_) => panic!("it is still serving"),
         }
