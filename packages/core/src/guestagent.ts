@@ -152,20 +152,32 @@ async function drain(
   sink.push(dec.decode())
 }
 
+export const taskkillArgv = (pid: number): string[] => [
+  "C:\\Windows\\System32\\taskkill.exe",
+  "/t",
+  "/f",
+  "/pid",
+  String(pid),
+]
+
 function killTree(pid: number): void {
   if (isWin) {
-    Bun.spawnSync(
-      ["C:\\Windows\\System32\\taskkill.exe", "/t", "/f", "/pid", String(pid)],
-      { stdout: "ignore", stderr: "ignore" },
-    )
+    Bun.spawnSync(taskkillArgv(pid), { stdout: "ignore", stderr: "ignore" })
     return
   }
+  Bun.spawnSync(["/usr/bin/pkill", "-KILL", "-P", String(pid)], {
+    stdout: "ignore",
+    stderr: "ignore",
+  })
   try {
     process.kill(pid, "SIGKILL")
   } catch {}
 }
 
-async function runExec(r: ExecRequest): Promise<ExecResponse> {
+async function runExec(
+  r: ExecRequest,
+  onStarted?: (cancel: () => void) => void,
+): Promise<ExecResponse> {
   const t0 = performance.now()
   const p = Bun.spawn([...r.argv], {
     ...(r.cwd === undefined ? {} : { cwd: r.cwd }),
@@ -174,6 +186,9 @@ async function runExec(r: ExecRequest): Promise<ExecResponse> {
     stdout: "pipe",
     stderr: "pipe",
     ...(r.verbatim === true ? { windowsVerbatimArguments: true } : {}),
+  })
+  onStarted?.(() => {
+    killTree(p.pid)
   })
   const out: string[] = []
   const err: string[] = []
@@ -1321,6 +1336,7 @@ export class DisplayHost {
 
 type Op =
   | { readonly op: "exec"; readonly req: ExecRequest }
+  | { readonly op: "cancel"; readonly target: number }
   | { readonly op: "pwsh"; readonly script: string; readonly timeoutMs: number }
   | { readonly op: "launch"; readonly req: LaunchRequest }
   | { readonly op: "procs" }
@@ -1339,10 +1355,21 @@ const displayExe = (): string =>
 let pwshHost: PwshHost | null = null
 let uiHost: UiHost | null = null
 let displayHost: DisplayHost | null = null
-async function runOp(o: Op): Promise<unknown> {
+async function runOp(
+  id: number,
+  o: Op,
+  cancellations: Map<number, () => void>,
+): Promise<unknown> {
   switch (o.op) {
     case "exec":
-      return await runExec(o.req)
+      try {
+        return await runExec(o.req, (cancel) => cancellations.set(id, cancel))
+      } finally {
+        cancellations.delete(id)
+      }
+    case "cancel":
+      cancellations.get(o.target)?.()
+      return { ok: true }
     case "pwsh":
       pwshHost ??= new PwshHost(POWERSHELL)
       return await pwshHost.run(o.script, o.timeoutMs)
@@ -1369,6 +1396,7 @@ async function runOp(o: Op): Promise<unknown> {
 
 async function runSpawner(): Promise<void> {
   const dec = new TextDecoder()
+  const cancellations = new Map<number, () => void>()
   let buf = ""
   for await (const chunk of Bun.stdin.stream()) {
     buf += dec.decode(chunk, { stream: true })
@@ -1377,7 +1405,7 @@ async function runSpawner(): Promise<void> {
       buf = buf.slice(nl + 1)
       if (line.trim() === "") continue
       const { id, ...o } = JSON.parse(line) as Op & { id: number }
-      runOp(o as Op).then(
+      runOp(id, o as Op, cancellations).then(
         (result) => process.stdout.write(`${JSON.stringify({ id, result })}\n`),
         (error: unknown) =>
           process.stdout.write(
@@ -1432,15 +1460,42 @@ class Spawner {
     onDeath()
   }
 
-  async call<T>(o: Op): Promise<T> {
+  private async cancel(target: number): Promise<void> {
+    if (this.dead) return
+    const id = this.next++
+    await this.proc.stdin.write(
+      `${JSON.stringify({ id, op: "cancel", target })}\n`,
+    )
+    await this.proc.stdin.flush()
+  }
+
+  async call<T>(o: Op, signal?: AbortSignal): Promise<T> {
     if (this.dead) throw new Error("the spawner exited")
+    signal?.throwIfAborted()
     const id = this.next++
     const p = new Promise<unknown>((res, rej) =>
       this.waiting.set(id, { res, rej }),
     )
-    await this.proc.stdin.write(`${JSON.stringify({ id, ...o })}\n`)
-    await this.proc.stdin.flush()
-    return (await p) as T
+    const aborted = (): void => {
+      const waiting = this.waiting.get(id)
+      if (waiting === undefined) return
+      this.waiting.delete(id)
+      const reason: unknown = signal?.reason
+      waiting.rej(
+        reason instanceof Error
+          ? reason
+          : new Error(typeof reason === "string" ? reason : "aborted"),
+      )
+      void this.cancel(id).catch(() => undefined)
+    }
+    signal?.addEventListener("abort", aborted, { once: true })
+    try {
+      await this.proc.stdin.write(`${JSON.stringify({ id, ...o })}\n`)
+      await this.proc.stdin.flush()
+      return (await p) as T
+    } finally {
+      signal?.removeEventListener("abort", aborted)
+    }
   }
 
   stop(): void {
@@ -1977,7 +2032,10 @@ export function startAgent(
               if (!Array.isArray(r.argv) || r.argv.length === 0)
                 return fail(400, "argv must be a non-empty array")
               return json(
-                await spawner.call<ExecResponse>({ op: "exec", req: r }),
+                await spawner.call<ExecResponse>(
+                  { op: "exec", req: r },
+                  req.signal,
+                ),
               )
             }
             case "POST /pwsh": {

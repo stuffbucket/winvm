@@ -3,8 +3,9 @@
 Claude can see the guest's screen, use its mouse and keyboard, and run
 commands in Windows. There are three ways to set this up:
 
-- **Claude Code and Claude Desktop** (`winvm mcp`): add winvm as an MCP
-  server once, then ask Claude in a normal conversation.
+- **Claude Code and Claude Desktop** (`winvm mcp`): add winvm as a local
+  stdio MCP server once, then ask Claude in a normal conversation. Local agent
+  clients can also use its optional Streamable HTTP endpoint.
 - `winvm cua run` runs a complete computer-use agent loop for one task.
 - `winvm cua serve` starts a local HTTP endpoint for your own agent loop.
 
@@ -13,11 +14,14 @@ monitor; commands and files go through the [in-guest agent](agent.md).
 
 ## Claude Code and Claude Desktop
 
-**Use local MCP, not the CUA HTTP address.** `winvm mcp` speaks JSON-RPC 2.0
-with newline-delimited UTF-8 messages over stdin/stdout. Claude Desktop
-launches the server as a local subprocess on the Mac; no listening port or
-CUA bearer token is needed. The HTTP endpoint under **Other agents** is a
-different protocol for custom agent code, not an MCP connector URL.
+The app configures Claude Code and Claude Desktop to launch `winvm mcp` as a
+local stdio subprocess. The official MCP SDK owns protocol negotiation,
+validation, cancellation and framing. No listening port or bearer token is
+needed for this default path.
+
+`winvm mcp serve` is a separate, long-lived Streamable HTTP MCP process for
+local HTTP-capable agents. Do not confuse it with `winvm cua serve`, the older
+computer-use-specific JSON API described below.
 
 In the app, choose **Use with Claude** in the toolbar and click **Add** next
 to Claude Code or Claude Desktop. From a terminal:
@@ -62,19 +66,54 @@ To start the server by hand, for another MCP client:
 winvm mcp -i demo     # MCP over stdio; logs go to stderr
 ```
 
+### Streamable HTTP and progress
+
+For a local agent that needs an independently running HTTP server:
+
+```sh
+winvm mcp serve -i demo                  # http://127.0.0.1:4241/mcp
+winvm mcp serve -i demo --port 4242      # explicit alternate port
+```
+
+The command prints one JSON object with the URL, bearer token, process ID and
+instance. It also writes that object to `WINVM_HOME/mcp-http.json` with mode
+0600 and removes the file when the process stops. Send the token as
+`Authorization: Bearer <token>`. The server binds only `127.0.0.1`, validates
+Host and Origin, and rejects unauthenticated requests.
+
+Port 4241 is fixed by default so clients can keep one URL without colliding
+with Maximal's default on 4141. If another process already owns it, winvm fails
+clearly instead of moving to a random port. Stop or move that service, or pass
+`--port` and configure the client with that exact URL. One winvm HTTP MCP
+process owns the state at a time, even when an alternate port is requested; a
+second start is refused.
+
+The HTTP endpoint requires the current MCP `2026-07-28` protocol; it rejects
+the older stateless HTTP fallback because that mode cannot cancel the original
+in-flight request. The same 16 tools are available over stdio and Streamable
+HTTP. `run` emits MCP progress notifications once a second while a command is
+active. Folder
+copies report each completed file. Progress also works over stdio when the
+client requests it. On HTTP, a progress-emitting request upgrades its response
+to SSE and ends with the normal final tool result. Cancelling the MCP request
+aborts an active guest command; folder-copy cancellation is observed between
+files.
+
+This is progress streaming, not partial tool-result or model-token streaming.
+Each tool still returns one final MCP result.
+
 ### Why a Claude Desktop URL connector cannot reach it
 
 Claude Desktop's **remote/custom connectors** connect from Anthropic's cloud,
 not from the Mac, even when the Desktop app is local. `127.0.0.1` in that
-context is not the Mac's loopback interface. winvm's CUA server deliberately
-listens only on the Mac's loopback interface. There is also a protocol
-mismatch: it is HTTP + JSON, not MCP over Streamable HTTP. A tunnel alone
-would not make it an MCP server.
+context is not the Mac's loopback interface. Neither winvm's Streamable HTTP
+MCP server nor its CUA server is reachable there because both bind only to the
+Mac's loopback interface.
 
-Use the local MCP integration above for a normal Claude Desktop chat. An
+Use the local stdio integration above for a normal Claude Desktop chat. An
 agent running inside a separate VM or container is another network context;
-do not assume its `localhost` reaches the Mac either. Nothing here changes
-the HTTP bind address or exposes control of Windows to the network.
+do not assume its `localhost` reaches the Mac either. Nothing here exposes
+control of Windows to the network.
 
 References:
 
@@ -82,8 +121,8 @@ References:
   explains where remote connections originate and distinguishes local MCP.
 - [MCP: connect local servers](https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers)
   covers Claude Desktop's local server configuration and restart steps.
-- [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
-  defines stdio and Streamable HTTP; a REST endpoint is not automatically MCP.
+- [MCP transport specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+  defines current Streamable HTTP and request-scoped SSE progress.
 
 ### The tools
 
@@ -285,12 +324,13 @@ and 750 output tokens. Most model calls took about 2 seconds.
 
 ## For developers
 
-- `mcp.ts` is the MCP server: JSON-RPC 2.0 over stdio, written by hand
-  (initialize, ping, tools/list, tools/call), with the tools on top of
-  `cua.ts`, `cuacmds.ts`'s extras and the agent. While it runs,
-  `console.log` goes to stderr, so stdout carries protocol messages only.
-  State for an instance is dropped when its QEMU process changes.
-- `mcpcmds.ts` has `mcp install`, `uninstall` and `status`.
+- `mcp.ts` defines the tools on top of `cua.ts`, `cuacmds.ts`'s extras and
+  the agent. `@modelcontextprotocol/server` owns negotiation, validation,
+  cancellation, stdio and Streamable HTTP framing. State for an instance is
+  dropped when its QEMU process changes.
+- `mcphttp.ts` owns the authenticated loopback listener and its state file.
+  `mcpcmds.ts` owns `mcp install`, `uninstall`, `status` and transport command
+  dispatch.
 - `run` wraps PowerShell commands so errors come back as text: with
   `-EncodedCommand` and redirected output, Windows PowerShell writes them as
   CLIXML.

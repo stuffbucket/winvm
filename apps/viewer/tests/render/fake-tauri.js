@@ -573,6 +573,16 @@
           return query.get("media") === "ready"
             ? { kind: "ready", path: "/managed/Windows 11.iso" }
             : { kind: "idle" }
+        if (cmd === "share_start")
+          return out({
+            url: "http://127.0.0.1:4241/mcp",
+            token: "fixture-token",
+            pid: 4242,
+            instance: status.name,
+            startedAt: new Date().toISOString(),
+            version: "0.1.5",
+          })
+        if (cmd === "share_stop") return null
         if (cmd === "windows_media_download") {
           args.progress.onmessage({ kind: "contacting" })
           if (query.get("downloadFail") === "1")

@@ -290,6 +290,12 @@ export function SharePanel({
           ) : (
             <>
               <dl className="kv">
+                <div className="kv__row kv__row--center">
+                  <dt>{t("share.instance")}</dt>
+                  <dd>
+                    <OneLine value={share.instance} />
+                  </dd>
+                </div>
                 <CopyRow
                   label={t("share.address")}
                   copyLabel={t("share.copyAddress")}
@@ -303,8 +309,8 @@ export function SharePanel({
               </dl>
               <p className="action__hint">{t("share.hint")}</p>
               <div className="action__row">
-                <Button size="sm" onClick={onStop}>
-                  {t("share.stop")}
+                <Button size="sm" disabled={starting} onClick={onStop}>
+                  {t(starting ? "share.stopping" : "share.stop")}
                 </Button>
               </div>
             </>

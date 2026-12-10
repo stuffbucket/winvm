@@ -68,6 +68,7 @@ export interface ExecOptions {
   readonly stdin?: string
   readonly timeoutMs?: number
   readonly verbatim?: boolean
+  readonly signal?: AbortSignal
 }
 
 export interface LaunchOptions {
@@ -90,9 +91,10 @@ export class AgentClient {
     path: string,
     body?: RequestInit["body"],
     timeoutMs = 30_000,
+    signal?: AbortSignal,
   ): Promise<Response> {
     return await fenced(
-      async () => await this.fetchAgent(method, path, body, timeoutMs),
+      async () => await this.fetchAgent(method, path, body, timeoutMs, signal),
     )
   }
 
@@ -101,12 +103,15 @@ export class AgentClient {
     path: string,
     body: RequestInit["body"] | undefined,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<Response> {
+    const timeout = AbortSignal.timeout(timeoutMs)
     const r = await fetch(`${this.base}${path}`, {
       method,
       headers: { authorization: `Bearer ${this.token}` },
       ...(body === undefined ? {} : { body }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal:
+        signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
       timeout: false,
     })
     if (!r.ok) {
@@ -131,9 +136,10 @@ export class AgentClient {
     path: string,
     body: unknown,
     timeoutMs?: number,
+    signal?: AbortSignal,
   ): Promise<T> {
     return (await (
-      await this.req("POST", path, JSON.stringify(body), timeoutMs)
+      await this.req("POST", path, JSON.stringify(body), timeoutMs, signal)
     ).json()) as T
   }
 
@@ -148,8 +154,14 @@ export class AgentClient {
     o: ExecOptions = {},
   ): Promise<ExecResponse> {
     const timeoutMs = o.timeoutMs ?? 600_000
-    const body: ExecRequest = { argv, ...o, timeoutMs }
-    return await this.post<ExecResponse>("/exec", body, timeoutMs + 30_000)
+    const { signal, ...request } = o
+    const body: ExecRequest = { argv, ...request, timeoutMs }
+    return await this.post<ExecResponse>(
+      "/exec",
+      body,
+      timeoutMs + 30_000,
+      signal,
+    )
   }
 
   async pwsh(

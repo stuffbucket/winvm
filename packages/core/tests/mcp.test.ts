@@ -9,6 +9,13 @@ import {
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
+import { Client } from "@modelcontextprotocol/client"
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from "@modelcontextprotocol/client/stdio"
+import { InMemoryTransport } from "@modelcontextprotocol/server"
+
 import type { DirListing, ExecResponse } from "../src/agent"
 import { AgentError } from "../src/agent"
 import type { Result } from "../src/cua"
@@ -23,10 +30,9 @@ import type {
 } from "../src/mcp"
 import {
   clip,
-  handle,
+  createServer,
   macPath,
   normalizeKeys,
-  PROTOCOL_VERSIONS,
   shellArgv,
   TOOLS,
   Tools,
@@ -108,12 +114,14 @@ class FakeGuestAgent implements AgentLike {
     ms: 5,
     timedOut: false,
   }
+  wait: Promise<void> = Promise.resolve()
   async exec(
     argv: readonly string[],
     o: Readonly<Record<string, unknown>> = {},
   ): Promise<ExecResponse> {
     this.execs.push({ argv, o })
-    return await Promise.resolve(this.reply)
+    await this.wait
+    return this.reply
   }
   async pwsh(): Promise<{
     code: number
@@ -229,95 +237,42 @@ const text = (r: ToolResult): string =>
     .map((c: Content) => (c.type === "text" ? c.text : `[image ${c.mimeType}]`))
     .join("\n")
 
-describe("the protocol", () => {
-  const tools = new Tools(fakeDeps().deps, "demo")
-  const info = { name: "winvm-demo", version: "1.2.3" }
+describe("the official MCP server", () => {
+  const connected = async (
+    tools = new Tools(fakeDeps().deps, "demo"),
+  ): Promise<{
+    client: Client
+    server: ReturnType<typeof createServer>
+  }> => {
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair()
+    const server = createServer(tools, {
+      name: "winvm-demo",
+      version: "1.2.3",
+    })
+    await server.connect(serverTransport)
+    const client = new Client({ name: "test", version: "1" })
+    await client.connect(clientTransport)
+    return { client, server }
+  }
 
-  it("negotiates the client's revision when it knows it, else offers its newest", async () => {
-    const r = (await handle(tools, info, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "t", version: "1" },
-      },
-    })) as {
-      result: {
-        protocolVersion: string
-        capabilities: { tools: unknown }
-        serverInfo: { name: string }
-      }
-    }
-    expect(r.result.protocolVersion).toBe("2025-06-18")
-    expect(r.result.capabilities.tools).toBeDefined()
-    expect(r.result.serverInfo.name).toBe("winvm-demo")
-    const later = (await handle(tools, info, {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "initialize",
-      params: { protocolVersion: "2099-01-01" },
-    })) as { result: { protocolVersion: string } }
-    expect(later.result.protocolVersion).toBe(PROTOCOL_VERSIONS[0])
+  it("negotiates through the SDK and exposes winvm's identity and instructions", async () => {
+    const { client, server } = await connected()
+    expect(client.getServerVersion()).toMatchObject({
+      name: "winvm-demo",
+      title: "winvm",
+      version: "1.2.3",
+    })
+    expect(client.getServerCapabilities()?.tools).toBeDefined()
+    expect(client.getInstructions()).toContain("Take a screenshot first")
+    await client.close()
+    await server.close()
   })
 
-  it("answers ping, ignores notifications, and refuses unknown methods and tools", async () => {
-    expect(
-      await handle(tools, info, { jsonrpc: "2.0", id: "a", method: "ping" }),
-    ).toEqual({ jsonrpc: "2.0", id: "a", result: {} })
-    expect(
-      await handle(tools, info, {
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      }),
-    ).toBeNull()
-    expect(
-      await handle(tools, info, {
-        jsonrpc: "2.0",
-        method: "notifications/cancelled",
-        params: { requestId: 1 },
-      }),
-    ).toBeNull()
-    expect(
-      (
-        (await handle(tools, info, {
-          jsonrpc: "2.0",
-          id: 3,
-          method: "resources/list",
-        })) as { error: { code: number } }
-      ).error.code,
-    ).toBe(-32601)
-    expect(
-      (
-        (await handle(tools, info, {
-          jsonrpc: "2.0",
-          id: 4,
-          method: "tools/call",
-          params: { name: "nope" },
-        })) as { error: { code: number } }
-      ).error.code,
-    ).toBe(-32602)
-    expect(
-      ((await handle(tools, info, [1, 2])) as { error: { code: number } }).error
-        .code,
-    ).toBe(-32600)
-  })
-
-  it("lists every tool, each with an object schema that takes an instance", async () => {
-    const r = (await handle(tools, info, {
-      jsonrpc: "2.0",
-      id: 5,
-      method: "tools/list",
-    })) as {
-      result: {
-        tools: {
-          name: string
-          inputSchema: { type: string; properties: Record<string, unknown> }
-        }[]
-      }
-    }
-    expect(r.result.tools.map((t) => t.name)).toEqual([
+  it("lists every tool and calls one through the official client", async () => {
+    const { client, server } = await connected()
+    const listed = await client.listTools()
+    expect(listed.tools.map((tool) => tool.name)).toEqual([
       "screenshot",
       "click",
       "double_click",
@@ -335,11 +290,43 @@ describe("the protocol", () => {
       "copy_from_windows",
       "status",
     ])
-    for (const t of r.result.tools) {
-      expect(t.inputSchema.type).toBe("object")
-      expect(t.inputSchema.properties.instance).toBeDefined()
+    for (const tool of listed.tools) {
+      expect(tool.inputSchema.type).toBe("object")
+      expect(tool.inputSchema.properties?.instance).toBeDefined()
     }
-    expect(TOOLS.every((t) => t.description.length > 20)).toBe(true)
+    const result = await client.callTool({ name: "status", arguments: {} })
+    const block = result.content[0]
+    if (block?.type !== "text") throw new Error("status returned no text")
+    expect(block.text).toContain("Instance demo is running")
+    expect(TOOLS.every((tool) => tool.description.length > 20)).toBe(true)
+    await client.close()
+    await server.close()
+  })
+
+  it("streams command progress through the official client", async () => {
+    const agent = new FakeGuestAgent()
+    let finish = (): void => undefined
+    agent.wait = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const f = fakeDeps({ agent })
+    const { client, server } = await connected(new Tools(f.deps, "demo"))
+    const progress: number[] = []
+    const call = client.callTool(
+      { name: "run", arguments: { command: "Get-Date" } },
+      {
+        onprogress: (update) => {
+          progress.push(update.progress)
+        },
+      },
+    )
+    for (let turn = 0; turn < 20 && progress.length === 0; turn += 1)
+      await Promise.resolve()
+    expect(progress).toEqual([0])
+    finish()
+    expect((await call).isError).not.toBe(true)
+    await client.close()
+    await server.close()
   })
 })
 
@@ -543,14 +530,26 @@ describe("the tools", () => {
       mkdirSync(join(dir, "up", "sub"), { recursive: true })
       writeFileSync(join(dir, "up", "a.txt"), "aa")
       writeFileSync(join(dir, "up", "sub", "b.txt"), "bbb")
+      const copyProgress: number[] = []
       expect(
         text(
-          await tools.call("copy_to_windows", {
-            mac_path: join(dir, "up"),
-            windows_path: "C:\\work\\up",
-          }),
+          await tools.call(
+            "copy_to_windows",
+            {
+              mac_path: join(dir, "up"),
+              windows_path: "C:\\work\\up",
+            },
+            {
+              signal: new AbortController().signal,
+              report: (progress) => {
+                copyProgress.push(progress.progress)
+                return Promise.resolve()
+              },
+            },
+          ),
         ),
       ).toContain("2 files, 5 bytes")
+      expect(copyProgress).toEqual([1, 2])
       expect(f.agent.puts.map(([, g]) => g).sort()).toEqual([
         "C:\\work\\up\\a.txt",
         "C:\\work\\up\\sub\\b.txt",
@@ -711,88 +710,40 @@ describe("the screen tools through the real executor", () => {
 })
 
 describe("the stdio server", () => {
-  it("speaks only JSON-RPC on stdout and stays up for a missing instance", async () => {
+  it("connects through the official client and stays up for a missing instance", async () => {
     const home = mkdtempSync(resolve(tmpdir(), "winvm-mcp-home-"))
+    const cli = resolve(
+      import.meta.dir,
+      "..",
+      "..",
+      "..",
+      "apps",
+      "cli",
+      "src",
+      "winvm.ts",
+    )
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [cli, "mcp", "-i", "nothere"],
+      env: { ...getDefaultEnvironment(), WINVM_HOME: home },
+      stderr: "pipe",
+    })
+    const client = new Client({ name: "test", version: "0" })
     try {
-      const cli = resolve(
-        import.meta.dir,
-        "..",
-        "..",
-        "..",
-        "apps",
-        "cli",
-        "src",
-        "winvm.ts",
-      )
-      const proc = Bun.spawn([process.execPath, cli, "mcp", "-i", "nothere"], {
-        env: { ...process.env, WINVM_HOME: home },
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "pipe",
+      await client.connect(transport)
+      expect(client.getServerVersion()?.name).toBe("winvm-nothere")
+      expect((await client.listTools()).tools).toHaveLength(16)
+      const call = await client.callTool({
+        name: "screenshot",
+        arguments: {},
       })
-      const msgs = [
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-11-25",
-            capabilities: {},
-            clientInfo: { name: "test", version: "0" },
-          },
-        },
-        { jsonrpc: "2.0", method: "notifications/initialized" },
-        { jsonrpc: "2.0", id: 2, method: "tools/list" },
-        {
-          jsonrpc: "2.0",
-          id: 3,
-          method: "tools/call",
-          params: { name: "screenshot", arguments: {} },
-        },
-      ]
-      await proc.stdin.write(
-        `${msgs.map((m) => JSON.stringify(m)).join("\n")}\nnot json\n`,
-      )
-      await proc.stdin.end()
-      const out = await new Response(proc.stdout).text()
-      expect(await proc.exited).toBe(0)
-      const lines = out.trim().split("\n")
-      const parsed = lines.map(
-        (l) =>
-          JSON.parse(l) as {
-            id: unknown
-            result?: Record<string, unknown>
-            error?: { code: number }
-          },
-      )
-      const byId = (id: unknown): (typeof parsed)[number] | undefined =>
-        parsed.find((m) => m.id === id)
-      const resultOf = (id: number): Record<string, unknown> => {
-        const result = byId(id)?.result
-        if (result === undefined)
-          throw new Error(`no result for id ${String(id)}`)
-        return result
-      }
-      expect(parsed.map((m) => String(m.id)).sort()).toEqual([
-        "1",
-        "2",
-        "3",
-        "null",
-      ])
-      expect((resultOf(1).serverInfo as { name: string }).name).toBe(
-        "winvm-nothere",
-      )
-      expect((resultOf(2).tools as unknown[]).length).toBe(16)
-      const call = resultOf(3) as {
-        isError: boolean
-        content: { text: string }[]
-      }
       expect(call.isError).toBe(true)
-      expect(call.content[0]?.text).toContain(
-        'no winvm instance named "nothere"',
-      )
-      expect(byId(null)?.error?.code).toBe(-32700)
+      const block = call.content[0]
+      if (block?.type !== "text") throw new Error("tool error returned no text")
+      expect(block.text).toContain('no winvm instance named "nothere"')
+      expect(transport.pid).not.toBeNull()
     } finally {
+      await client.close()
       rmSync(home, { recursive: true, force: true })
     }
   })

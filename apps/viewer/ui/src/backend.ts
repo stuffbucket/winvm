@@ -346,10 +346,15 @@ export const downloadsDir = (): Promise<string> =>
   tauri().core.invoke<string>("downloads_dir")
 
 export const shareStart = (instance: string): Promise<Output> =>
-  sidecar("share_start", { instance }, "cua serve")
+  sidecar("share_start", { instance }, "mcp serve")
 
 export const shareStop = (): Promise<void> =>
   tauri().core.invoke<void>("share_stop")
+
+export const onMcpHttpStopped = (cb: () => void): Unlisten =>
+  listen("mcp-http-stopped", () => {
+    cb()
+  })
 
 export async function pickFiles(title: string): Promise<string[]> {
   const got = await tauri().core.invoke<string[] | string | null>(

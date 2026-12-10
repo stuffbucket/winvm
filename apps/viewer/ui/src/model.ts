@@ -395,16 +395,27 @@ export function parseNote(stdout: string): SaveNotes | null | undefined {
   return r.success ? r.data : undefined
 }
 
-export interface Share {
-  readonly url: string
-  readonly token: string
-}
+const Share = z.object({
+  url: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/),
+  token: z.string().min(1),
+  instance: z.string().min(1),
+})
 
-export function parseShare(stdout: string): Share | null {
-  const url = / on (http:\/\/127\.0\.0\.1:\d+)/.exec(stdout)?.[1]
-  const token = /^\s*token (\S+)$/m.exec(stdout)?.[1]
-  return url === undefined || token === undefined ? null : { url, token }
-}
+export type Share = z.infer<typeof Share>
+
+export const parseShare = (stdout: string): Share | null =>
+  Share.safeParse(json(stdout)).data ?? null
+
+export const shareForInstance = (
+  share: Share | null,
+  instance: string | null,
+): Share | null => (share?.instance === instance ? share : null)
+
+export const shareMustStop = (
+  share: Share | null,
+  instance: string | null,
+  live: boolean,
+): boolean => share !== null && (!live || share.instance !== instance)
 
 const ClaudeClientId = z.enum(["claude-code", "claude-desktop"])
 
