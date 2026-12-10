@@ -19,14 +19,18 @@ use sidecar::{Finished, Output, SidecarFailure};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
+use tauri::async_runtime::Receiver;
 use tauri::menu::{
     Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
 };
 use tauri::webview::PageLoadEvent;
 use tauri::{Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use tauri_plugin_shell::process::CommandChild;
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_updater::UpdaterExt;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
 
 const VERBS: &[&str] = &[
     "status",
@@ -112,7 +116,10 @@ fn follows_one_op(args: &[String]) -> bool {
 
 #[cfg(test)]
 mod command_allowlist_tests {
-    use super::{events, is_stateful_main_menu_item, logs_folder, permitted, sidecar, VERBS};
+    use super::{
+        events, is_stateful_main_menu_item, logs_folder, mcp_http_args, mcp_http_ready, permitted,
+        sidecar, VERBS,
+    };
     use std::path::Path;
 
     #[test]
@@ -129,6 +136,25 @@ mod command_allowlist_tests {
             assert!(is_stateful_main_menu_item(id), "missing {id}");
         }
         assert!(!is_stateful_main_menu_item("check-updates"));
+    }
+
+    #[test]
+    fn starts_the_fixed_streamable_http_endpoint() {
+        assert_eq!(
+            mcp_http_args("demo"),
+            ["mcp", "serve", "-i", "demo", "--port", "4241"].map(String::from)
+        );
+    }
+
+    #[test]
+    fn recognizes_only_the_fixed_streamable_http_handshake() {
+        assert!(mcp_http_ready(
+            r#"{"url":"http://127.0.0.1:4241/mcp","token":"secret"}"#
+        ));
+        assert!(!mcp_http_ready(
+            r#"{"url":"http://127.0.0.1:4141/mcp","token":"secret"}"#
+        ));
+        assert!(!mcp_http_ready(r#"{"url":"http://127.0.0.1:4241/mcp"}"#));
     }
 
     #[test]
@@ -265,13 +291,67 @@ async fn winvm(app: tauri::AppHandle, args: Vec<String>) -> Result<Output, Box<S
     sidecar::run_sidecar(&app, &args, sidecar::timeout_for(&args)).await
 }
 
-#[derive(Default)]
-struct Sharing(Mutex<Option<CommandChild>>);
+fn mcp_http_args(instance: &str) -> [String; 6] {
+    ["mcp", "serve", "-i", instance, "--port", "4241"].map(String::from)
+}
 
-fn stop_sharing(sharing: &Sharing) {
-    if let Some(child) = sharing.0.lock().ok().and_then(|mut c| c.take()) {
-        let _ = sidecar::terminate_child(child.pid());
+fn mcp_http_ready(stdout: &str) -> bool {
+    stdout.contains("\"url\":\"http://127.0.0.1:4241/mcp\"") && stdout.contains("\"token\":")
+}
+
+const MCP_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+const MCP_STOPPED_EVENT: &str = "mcp-http-stopped";
+
+struct SharedProcess {
+    child: CommandChild,
+    done: oneshot::Receiver<()>,
+}
+
+#[derive(Default)]
+struct Sharing(Mutex<Option<SharedProcess>>);
+
+async fn stop_sharing(sharing: &Sharing) -> Result<(), String> {
+    let Some(mut process) = sharing.0.lock().map_err(|e| e.to_string())?.take() else {
+        return Ok(());
+    };
+    let pid = process.child.pid();
+    let terminated = sidecar::terminate_child(pid);
+    if timeout(MCP_STOP_TIMEOUT, &mut process.done).await.is_ok() {
+        return Ok(());
     }
+    process
+        .child
+        .kill()
+        .map_err(|e| format!("MCP server {pid} did not stop: {e}"))?;
+    Err(terminated
+        .err()
+        .unwrap_or_else(|| format!("MCP server {pid} did not stop after SIGTERM")))
+}
+
+async fn watch_sharing(
+    app: tauri::AppHandle,
+    pid: u32,
+    mut events: Receiver<CommandEvent>,
+    done: oneshot::Sender<()>,
+) {
+    while let Some(event) = events.recv().await {
+        if matches!(event, CommandEvent::Terminated(_)) {
+            break;
+        }
+    }
+    let sharing = app.state::<Sharing>();
+    let current = sharing
+        .0
+        .lock()
+        .ok()
+        .and_then(|mut process| {
+            (process.as_ref().map(|p| p.child.pid()) == Some(pid)).then(|| process.take())
+        })
+        .flatten();
+    if current.is_some() {
+        let _ = app.emit(MCP_STOPPED_EVENT, ());
+    }
+    let _ = done.send(());
 }
 
 #[tauri::command]
@@ -280,16 +360,29 @@ async fn share_start(
     instance: String,
 ) -> Result<Output, Box<SidecarFailure>> {
     let sharing = app.state::<Sharing>();
-    stop_sharing(&sharing);
-    let args = ["cua", "serve", "-i", instance.as_str()].map(String::from);
-    let ready = |stdout: &str| stdout.contains("  token ");
+    stop_sharing(&sharing)
+        .await
+        .map_err(|e| Box::new(SidecarFailure::rejected("mcp serve", e)))?;
+    let args = mcp_http_args(&instance);
+    let ready = mcp_http_ready;
     match sidecar::start_sidecar(&app, &args, sidecar::SHARE_HANDSHAKE_TIMEOUT, &ready).await? {
         Finished::Exited(out) => Ok(out),
-        Finished::Ready { output, child } => {
+        Finished::Ready {
+            output,
+            child,
+            events,
+        } => {
+            let pid = child.pid();
+            let (done_tx, done_rx) = oneshot::channel();
             *sharing
                 .0
                 .lock()
-                .map_err(|e| SidecarFailure::rejected("cua serve", e.to_string()))? = Some(child);
+                .map_err(|e| SidecarFailure::rejected("mcp serve", e.to_string()))? =
+                Some(SharedProcess {
+                    child,
+                    done: done_rx,
+                });
+            tauri::async_runtime::spawn(watch_sharing(app, pid, events, done_tx));
             Ok(output)
         }
     }
@@ -300,8 +393,8 @@ async fn share_start(
     clippy::needless_pass_by_value,
     reason = "tauri injects the AppHandle by value; a command cannot take a reference to it"
 )]
-fn share_stop(app: tauri::AppHandle) {
-    stop_sharing(&app.state::<Sharing>());
+async fn share_stop(app: tauri::AppHandle) -> Result<(), String> {
+    stop_sharing(&app.state::<Sharing>()).await
 }
 
 const TERMINAL: &str = "terminal";
@@ -629,7 +722,9 @@ fn check_for_update(app: tauri::AppHandle, asked: bool) {
                     match done {
                         Ok(()) => {
                             if app.state::<close::CloseCoordinator>().wait_to_restart() {
-                                stop_sharing(&app.state::<Sharing>());
+                                let _ = tauri::async_runtime::block_on(stop_sharing(
+                                    &app.state::<Sharing>(),
+                                ));
                                 events::stop(&app);
                                 app.restart();
                             }
@@ -1310,7 +1405,7 @@ pub fn run() {
             }
             RunEvent::Exit => {
                 app.state::<keytap::KeyTap>().release();
-                stop_sharing(&app.state::<Sharing>());
+                let _ = tauri::async_runtime::block_on(stop_sharing(&app.state::<Sharing>()));
                 events::stop(app);
             }
             _ => {}

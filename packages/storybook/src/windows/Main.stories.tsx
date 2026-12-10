@@ -260,6 +260,17 @@ export const Share = scenario("Use with Claude", {
   },
 })
 
+export const McpHttp = scenario("Use with Claude, MCP over HTTP", {
+  page: "help",
+  steps: async (app) => {
+    await open("vm-share")(app)
+    await clickText(app, "MCP over HTTP")
+    await press(app, "Start")
+    await waitFor(app, ".kv")
+  },
+  shows: ".copyable",
+})
+
 export const NewMachine = scenario("New machine", {
   query: { state: "stowed" },
   steps: async (app) => {

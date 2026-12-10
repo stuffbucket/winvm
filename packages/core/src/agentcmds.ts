@@ -169,10 +169,16 @@ function hasControlCharacter(name: string): boolean {
 const WINDOWS_DEVICE_NAME =
   /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i
 
+export interface TreeCopyOptions {
+  readonly signal?: AbortSignal
+  onFile?(files: number, bytes: number, path: string): void | Promise<void>
+}
+
 export async function putTree(
   c: TreeWriter,
   from: string,
   to: string,
+  options: TreeCopyOptions = {},
 ): Promise<{ files: number; bytes: number }> {
   let files = 0
   let bytes = 0
@@ -182,6 +188,7 @@ export async function putTree(
     dest: string,
     depth: number,
   ): Promise<void> => {
+    options.signal?.throwIfAborted()
     if (depth > TREE_DEPTH)
       throw new Error(
         `folder tree is deeper than ${String(TREE_DEPTH)}: ${src}`,
@@ -214,6 +221,7 @@ export async function putTree(
     } else if (st.isFile()) {
       bytes += (await c.putFile(src, dest)).bytes
       files += 1
+      await options.onFile?.(files, bytes, src)
     } else {
       throw new Error(`not a regular file or folder: ${src}`)
     }
@@ -278,6 +286,7 @@ export async function getTree(
   c: Pick<agent.AgentClient, "list" | "getFile">,
   l: agent.DirListing,
   to: string,
+  options: TreeCopyOptions = {},
 ): Promise<{ files: number; bytes: number }> {
   let files = 0
   let bytes = 0
@@ -287,6 +296,7 @@ export async function getTree(
     dest: string,
     depth: number,
   ): Promise<void> => {
+    options.signal?.throwIfAborted()
     if (depth > TREE_DEPTH)
       throw new Error(
         `folder tree is deeper than ${String(TREE_DEPTH)}: ${listing.path}`,
@@ -322,6 +332,7 @@ export async function getTree(
     }
     mkdirSync(dest, { recursive: true })
     for (const e of listing.entries) {
+      options.signal?.throwIfAborted()
       const from = win32.join(listing.path, e.name)
       if (e.dir) {
         await copy(
@@ -332,6 +343,7 @@ export async function getTree(
       } else {
         bytes += await c.getFile(from, join(dest, e.name))
         files += 1
+        await options.onFile?.(files, bytes, from)
       }
     }
   }

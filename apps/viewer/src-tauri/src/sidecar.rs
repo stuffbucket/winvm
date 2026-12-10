@@ -230,7 +230,11 @@ pub struct Plan<'a> {
 
 pub enum Finished<C> {
     Exited(Output),
-    Ready { output: Output, child: C },
+    Ready {
+        output: Output,
+        child: C,
+        events: Receiver<CommandEvent>,
+    },
 }
 
 #[derive(Default)]
@@ -341,6 +345,7 @@ pub async fn collect<C: SidecarChild>(
                 return Ok(Finished::Ready {
                     output: got.output(0),
                     child,
+                    events: rx,
                 })
             }
             Step::More => {}
@@ -354,6 +359,7 @@ pub async fn collect<C: SidecarChild>(
                 return Ok(Finished::Ready {
                     output: got.output(0),
                     child,
+                    events: rx,
                 })
             }
             Step::Ended(t) => return got.finish(operation, &t).map(Finished::Exited),

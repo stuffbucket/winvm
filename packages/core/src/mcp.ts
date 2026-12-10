@@ -1,7 +1,16 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, resolve } from "node:path"
-import { createInterface } from "node:readline"
+
+import {
+  type CallToolResult,
+  fromJsonSchema,
+  type JsonSchemaType,
+  McpServer,
+  type ServerContext,
+  type ToolAnnotations,
+} from "@modelcontextprotocol/server"
+import { serveStdio } from "@modelcontextprotocol/server/stdio"
 
 import * as agent from "./agent"
 import { folderOf, formatListing, getTree, putTree } from "./agentcmds"
@@ -116,14 +125,14 @@ export interface ToolResult {
   readonly isError?: boolean
 }
 
-type Schema = Readonly<Record<string, unknown>>
+type SchemaProperties = Readonly<Record<string, JsonSchemaType>>
 
 interface ToolDef {
   readonly name: string
   readonly title: string
   readonly description: string
-  readonly inputSchema: Schema
-  readonly annotations: Readonly<Record<string, boolean | string>>
+  readonly inputSchema: JsonSchemaType
+  readonly annotations: ToolAnnotations
 }
 
 const instanceProp = {
@@ -146,7 +155,10 @@ const modifiersProp = {
   },
 } as const
 
-const obj = (properties: Schema, required: readonly string[] = []): Schema => ({
+const obj = (
+  properties: SchemaProperties,
+  required: readonly string[] = [],
+): JsonSchemaType => ({
   type: "object",
   properties: { ...properties, ...instanceProp },
   ...(required.length > 0 ? { required } : {}),
@@ -426,6 +438,15 @@ const textResult = (text: string, isError = false): ToolResult => ({
   ...(isError ? { isError: true } : {}),
 })
 
+const sdkResult = (result: ToolResult): CallToolResult => ({
+  content: result.content.map((block) =>
+    block.type === "text"
+      ? { type: "text", text: block.text }
+      : { type: "image", data: block.data, mimeType: block.mimeType },
+  ),
+  ...(result.isError === true ? { isError: true } : {}),
+})
+
 function need<T extends "string" | "number" | "boolean">(
   input: Input,
   key: string,
@@ -545,6 +566,17 @@ const fromResult = (r: Result): ToolResult => ({
 
 const n = (v: number): string => String(Math.round(v))
 
+export interface ToolProgress {
+  readonly progress: number
+  readonly total?: number
+  readonly message?: string
+}
+
+export interface ToolCallContext {
+  readonly signal: AbortSignal
+  report(progress: ToolProgress): Promise<void>
+}
+
 export class Tools {
   private readonly deps: Deps
   private readonly defaultInstance: string
@@ -561,7 +593,11 @@ export class Tools {
     return await next
   }
 
-  async call(name: string, input: Input): Promise<ToolResult> {
+  async call(
+    name: string,
+    input: Input,
+    context?: ToolCallContext,
+  ): Promise<ToolResult> {
     try {
       const inst = need(input, "instance", "string", false)
       const instance =
@@ -570,7 +606,10 @@ export class Tools {
       if (name === "status") return await this.status(instance, why)
       if (why !== null) return textResult(why, true)
       const g = this.deps.guest(instance)
-      return await this.deps.active(instance, this.dispatch(g, name, input))
+      return await this.deps.active(
+        instance,
+        this.dispatch(g, name, input, context),
+      )
     } catch (error) {
       return textResult(
         error instanceof Error ? error.message : String(error),
@@ -583,6 +622,7 @@ export class Tools {
     g: Guest,
     name: string,
     input: Input,
+    context?: ToolCallContext,
   ): Promise<ToolResult> {
     const screen = async (
       action: string,
@@ -598,6 +638,18 @@ export class Tools {
       const m = need(input, "modifiers", "string", false)
       return m === undefined || m === "" ? {} : { text: m }
     }
+    const copyOptions =
+      context === undefined
+        ? {}
+        : {
+            signal: context.signal,
+            onFile: async (files: number, bytes: number, path: string) => {
+              await context.report({
+                progress: files,
+                message: `${String(files)} file${files === 1 ? "" : "s"}, ${String(bytes)} bytes: ${path}`,
+              })
+            },
+          }
     switch (name) {
       case "screenshot":
         return await this.serial(async () => {
@@ -723,7 +775,7 @@ export class Tools {
         )
       }
       case "run":
-        return await this.run(g, input)
+        return await this.run(g, input, context)
       case "list_files": {
         const path = need(input, "path", "string", false) ?? ""
         const hidden = need(input, "hidden", "boolean", false) ?? false
@@ -744,11 +796,13 @@ export class Tools {
           throw new ToolInputError(`${from} doesn't exist on the Mac`)
         const c = await g.agent()
         if (statSync(from).isDirectory()) {
-          const got = await putTree(c, from, to)
+          const got = await putTree(c, from, to, copyOptions)
           return textResult(
             `Copied ${from} to ${to} in Windows: ${String(got.files)} files, ${String(got.bytes)} bytes.`,
           )
         }
+        context?.signal.throwIfAborted()
+        await context?.report({ progress: 0, message: `Copying ${from}` })
         const got = await c.putFile(from, to)
         return textResult(
           `Copied ${from} to ${to} in Windows: ${String(got.bytes)} bytes.`,
@@ -760,11 +814,13 @@ export class Tools {
         const c = await g.agent()
         const tree = await folderOf(c, from)
         if (tree !== null) {
-          const got = await getTree(c, tree, to)
+          const got = await getTree(c, tree, to, copyOptions)
           return textResult(
             `Copied ${from} from Windows to ${to}: ${String(got.files)} files, ${String(got.bytes)} bytes.`,
           )
         }
+        context?.signal.throwIfAborted()
+        await context?.report({ progress: 0, message: `Copying ${from}` })
         const bytes = await c.getFile(from, to)
         return textResult(
           `Copied ${from} from Windows to ${to}: ${String(bytes)} bytes.`,
@@ -775,7 +831,11 @@ export class Tools {
     }
   }
 
-  private async run(g: Guest, input: Input): Promise<ToolResult> {
+  private async run(
+    g: Guest,
+    input: Input,
+    context?: ToolCallContext,
+  ): Promise<ToolResult> {
     const command = need(input, "command", "string", true)
     const shell = need(input, "shell", "string", false) ?? "powershell"
     if (!["powershell", "pwsh", "cmd"].includes(shell))
@@ -788,19 +848,52 @@ export class Tools {
     const opts = {
       timeoutMs: seconds * 1000,
       ...(cwd === undefined || cwd === "" ? {} : { cwd }),
+      ...(context === undefined ? {} : { signal: context.signal }),
     }
     const missing = (e: unknown): boolean =>
       e instanceof agent.AgentError &&
       /ENOENT|not found|cannot find|no such file/i.test(e.message)
+    let reporting = Promise.resolve()
+    let elapsed = 0
+    const report = (): void => {
+      if (context === undefined) return
+      reporting = reporting
+        .then(async () => {
+          await context.report({
+            progress: elapsed,
+            message:
+              elapsed === 0
+                ? "Running command"
+                : `Running command (${String(elapsed)} s)`,
+          })
+        })
+        .catch(() => undefined)
+    }
+    report()
+    const progressTimer =
+      context === undefined
+        ? undefined
+        : setInterval(() => {
+            elapsed += 1
+            report()
+          }, 1000)
     let r: agent.ExecResponse | null = null
-    for (const exe of shell === "pwsh" ? [PWSH, "pwsh.exe"] : [""]) {
-      const { argv, verbatim } = shellArgv(shell, command, exe)
-      try {
-        r = await c.exec(argv, { ...opts, ...(verbatim ? { verbatim } : {}) })
-        break
-      } catch (error) {
-        if (shell !== "pwsh" || !missing(error)) throw error
+    try {
+      for (const exe of shell === "pwsh" ? [PWSH, "pwsh.exe"] : [""]) {
+        const { argv, verbatim } = shellArgv(shell, command, exe)
+        try {
+          r = await c.exec(argv, {
+            ...opts,
+            ...(verbatim ? { verbatim } : {}),
+          })
+          break
+        } catch (error) {
+          if (shell !== "pwsh" || !missing(error)) throw error
+        }
       }
+    } finally {
+      clearInterval(progressTimer)
+      await reporting
     }
     if (r === null)
       throw new ToolInputError(
@@ -861,142 +954,78 @@ async function windowsVersion(c: AgentLike): Promise<string | null> {
   }
 }
 
-export const PROTOCOL_VERSIONS = [
-  "2025-11-25",
-  "2025-06-18",
-  "2025-03-26",
-  "2024-11-05",
-] as const
-
 const INSTRUCTIONS =
   "These tools operate a Windows 11 virtual machine running on this Mac. " +
   "Take a screenshot first; give coordinates in the latest screenshot's pixels, and take another screenshot after acting to check what happened. " +
   "Prefer run for anything a command can do (files, settings, installs, scripts), find_and_click for named controls, and find_text to locate visible text. " +
   "If a tool says the instance isn't running, tell the user how to start it."
 
-type Json = Record<string, unknown>
-type Id = string | number | null
-
-const rpcError = (id: Id, code: number, message: string): Json => ({
-  jsonrpc: "2.0",
-  id,
-  error: { code, message },
-})
-
 export interface ServerInfo {
   readonly name: string
   readonly version: string
 }
 
-export async function handle(
-  tools: Tools,
-  info: ServerInfo,
-  msg: unknown,
-): Promise<Json | null> {
-  if (msg === null || typeof msg !== "object" || Array.isArray(msg))
-    return rpcError(null, -32600, "Invalid Request")
-  const m = msg as Json
-  const method = m.method
-  const hasId = Object.hasOwn(m, "id")
-  const id = (hasId ? m.id : null) as Id
-  if (typeof method !== "string") {
-    return hasId && (Object.hasOwn(m, "result") || Object.hasOwn(m, "error"))
-      ? null
-      : rpcError(id, -32600, "Invalid Request")
+const contextFor = (context: ServerContext): ToolCallContext => {
+  const progressToken = context.mcpReq._meta?.progressToken
+  return {
+    signal: context.mcpReq.signal,
+    report: async (progress) => {
+      if (progressToken === undefined) return
+      await context.mcpReq.notify({
+        method: "notifications/progress",
+        params: { progressToken, ...progress },
+      })
+    },
   }
-  if (!hasId) return null
-  const params = (m.params ?? {}) as Json
-  switch (method) {
-    case "initialize": {
-      const asked = params.protocolVersion
-      const protocolVersion =
-        typeof asked === "string" &&
-        (PROTOCOL_VERSIONS as readonly string[]).includes(asked)
-          ? asked
-          : PROTOCOL_VERSIONS[0]
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          protocolVersion,
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: {
-            name: info.name,
-            title: "winvm",
-            version: info.version,
-          },
-          instructions: INSTRUCTIONS,
-        },
-      }
-    }
-    case "ping":
-      return { jsonrpc: "2.0", id, result: {} }
-    case "tools/list":
-      return { jsonrpc: "2.0", id, result: { tools: TOOLS } }
-    case "tools/call": {
-      const name = params.name
-      if (typeof name !== "string" || !TOOLS.some((t) => t.name === name))
-        return rpcError(id, -32602, `Unknown tool: ${String(name)}`)
-      const args = params.arguments
-      const input =
-        args !== null && typeof args === "object" && !Array.isArray(args)
-          ? (args as Json)
-          : {}
-      return { jsonrpc: "2.0", id, result: await tools.call(name, input) }
-    }
-    default:
-      return rpcError(id, -32601, `Method not found: ${method}`)
+}
+
+export function createServer(tools: Tools, info: ServerInfo): McpServer {
+  const server = new McpServer(
+    { name: info.name, title: "winvm", version: info.version },
+    { instructions: INSTRUCTIONS },
+  )
+  for (const tool of TOOLS) {
+    server.registerTool(
+      tool.name,
+      {
+        title: tool.title,
+        description: tool.description,
+        inputSchema: fromJsonSchema<Input>(tool.inputSchema),
+        annotations: tool.annotations,
+      },
+      async (input, context) =>
+        sdkResult(await tools.call(tool.name, input, contextFor(context))),
+    )
   }
+  return server
 }
 
 export async function serve(
   args: Args,
   deps: Deps = realDeps(),
 ): Promise<number> {
-  const toStderr = (...a: unknown[]): void => {
-    console.error(...a)
+  const toStderr = (...values: unknown[]): void => {
+    console.error(...values)
   }
   console.log = toStderr
   console.info = toStderr
   console.debug = toStderr
-  const out = (m: Json): void => {
-    process.stdout.write(`${JSON.stringify(m)}\n`)
-  }
-
   const instance = instanceName(args)
   const tools = new Tools(deps, instance)
   const info: ServerInfo = {
     name: `winvm-${instance}`,
     version: releaseVersion(),
   }
+  const handle = serveStdio(() => createServer(tools, info), {
+    onerror: (error) => {
+      console.error(`winvm mcp: ${error.message}`)
+    },
+  })
   console.error(`winvm mcp: serving instance "${instance}" on stdio`)
-
-  const pending = new Set<Promise<void>>()
-  const one = async (msg: unknown): Promise<void> => {
-    const r = await handle(tools, info, msg).catch((error: unknown) =>
-      rpcError(
-        null,
-        -32603,
-        error instanceof Error ? error.message : String(error),
-      ),
-    )
-    if (r !== null) out(r)
-  }
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
-  for await (const line of lines) {
-    if (line.trim() === "") continue
-    let msg: unknown
-    try {
-      msg = JSON.parse(line) as unknown
-    } catch {
-      out(rpcError(null, -32700, "Parse error"))
-      continue
-    }
-    for (const m of Array.isArray(msg) ? msg : [msg]) {
-      const p = one(m).finally(() => pending.delete(p))
-      pending.add(p)
-    }
-  }
-  await Promise.allSettled([...pending])
+  if (!process.stdin.readableEnded)
+    await new Promise<void>((resolve) => {
+      process.stdin.once("end", resolve)
+    })
+  await handle.close()
   return 0
 }

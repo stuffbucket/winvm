@@ -19,6 +19,8 @@ import {
   parseStatus,
   phase,
   protectable,
+  shareForInstance,
+  shareMustStop,
   shownTitle,
   startSteps,
   terminalBlocked,
@@ -321,22 +323,51 @@ describe("parseSaves", () => {
 })
 
 describe("parseShare", () => {
-  it("reads the endpoint and token cua serve prints", () => {
-    const out = [
-      'computer use for "default" on http://127.0.0.1:61234',
-      "  screen 1280x800, screenshots 1280x800 (scale 1.0000)",
-      "  token abc_DEF-123",
-      "  (also in /x/cua.json)",
-    ].join("\n")
-    expect(parseShare(out)).toEqual({
-      url: "http://127.0.0.1:61234",
+  it("reads the Streamable HTTP endpoint and token mcp serve prints", () => {
+    const out = JSON.stringify({
+      url: "http://127.0.0.1:4241/mcp",
       token: "abc_DEF-123",
+      pid: 123,
+      instance: "default",
+      startedAt: "2026-12-10T12:00:00.000Z",
+      version: "0.1.5",
+    })
+    expect(parseShare(out)).toEqual({
+      url: "http://127.0.0.1:4241/mcp",
+      token: "abc_DEF-123",
+      instance: "default",
     })
   })
 
-  it("is null until both are printed", () => {
+  it("belongs only to the live machine that started it", () => {
+    const share = {
+      url: "http://127.0.0.1:4241/mcp",
+      token: "secret",
+      instance: "a",
+    }
+    expect(shareForInstance(share, "a")).toEqual(share)
+    expect(shareForInstance(share, "b")).toBeNull()
+    expect(shareMustStop(share, "a", true)).toBe(false)
+    expect(shareMustStop(share, "b", true)).toBe(true)
+    expect(shareMustStop(share, "a", false)).toBe(true)
+  })
+
+  it("rejects incomplete or non-loopback answers", () => {
     expect(
-      parseShare('computer use for "default" on http://127.0.0.1:61234'),
+      parseShare(
+        JSON.stringify({
+          url: "http://127.0.0.1:4241/mcp",
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      parseShare(
+        JSON.stringify({
+          url: "https://example.com/mcp",
+          token: "secret",
+          instance: "default",
+        }),
+      ),
     ).toBeNull()
   })
 })

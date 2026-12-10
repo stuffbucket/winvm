@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test"
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -49,6 +50,7 @@ import {
   recycleFailure,
   recycleScript,
   startAgent,
+  taskkillArgv,
   writeUpload,
 } from "../src/guestagent"
 import type { Paths } from "../src/paths"
@@ -128,6 +130,63 @@ describe("agent over HTTP", () => {
     },
     SLOW_HOST_MS,
   )
+
+  it(
+    "kills a command when its caller cancels",
+    async () => {
+      const pidFile = resolve(dir, "cancelled.pid")
+      const childFile = resolve(dir, "cancelled-child.pid")
+      const controller = new AbortController()
+      const running = client.exec(
+        [
+          "sh",
+          "-c",
+          `echo $$ > ${JSON.stringify(pidFile)}; sleep 600 & echo $! > ${JSON.stringify(childFile)}; wait`,
+        ],
+        { timeoutMs: 60_000, signal: controller.signal },
+      )
+      const caught = running.then(
+        () => null,
+        (error: unknown) => error,
+      )
+      for (
+        let turn = 0;
+        turn < 100 && (!existsSync(pidFile) || !existsSync(childFile));
+        turn += 1
+      )
+        await Bun.sleep(10)
+      const pids = [pidFile, childFile].map((file) =>
+        Number(readFileSync(file, "utf8").trim()),
+      )
+      expect(pids.every(Number.isInteger)).toBe(true)
+      controller.abort()
+      expect(await caught).toBeInstanceOf(Error)
+      for (let turn = 0; turn < 100; turn += 1) {
+        const alive = pids.some((pid) => {
+          try {
+            process.kill(pid, 0)
+            return true
+          } catch {
+            return false
+          }
+        })
+        if (!alive) break
+        await Bun.sleep(10)
+      }
+      for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow()
+    },
+    SLOW_HOST_MS,
+  )
+
+  it("kills the complete Windows process tree", () => {
+    expect(taskkillArgv(4242)).toEqual([
+      "C:\\Windows\\System32\\taskkill.exe",
+      "/t",
+      "/f",
+      "/pid",
+      "4242",
+    ])
+  })
 
   it(
     "kills a command that overruns its timeout",
@@ -406,6 +465,32 @@ describe("recursive file copies", () => {
     expect(got).toEqual({ files: 1, bytes: 1 })
     expect(statSync(resolve(root, "empty")).isDirectory()).toBe(true)
     expect(readFileSync(resolve(root, "file.txt"), "utf8")).toBe("x")
+  })
+
+  it("stops a flat folder download between files when cancelled", async () => {
+    const controller = new AbortController()
+    const fetched: string[] = []
+    const listing = treeListing("C:\\copy", [
+      treeEntry("one.txt"),
+      treeEntry("two.txt"),
+      treeEntry("three.txt"),
+    ])
+    await expect(
+      getTree(
+        {
+          list: (path) => Promise.resolve(treeListing(path ?? "")),
+          getFile: (from) => {
+            fetched.push(from)
+            controller.abort()
+            return Promise.resolve(1)
+          },
+        },
+        listing,
+        resolve(dir, "cancelled-tree"),
+        { signal: controller.signal },
+      ),
+    ).rejects.toThrow()
+    expect(fetched).toEqual(["C:\\copy\\one.txt"])
   })
 
   it("rejects traversal names, links, and truncated listings before downloading", async () => {

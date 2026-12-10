@@ -22,6 +22,7 @@ import {
   isSidecarError,
   noteInput,
   onFileDrop,
+  onMcpHttpStopped,
   onMenu,
   openAccessibilitySettings,
   openFiles,
@@ -121,6 +122,8 @@ import {
   isFrozen,
   isLivePhase,
   parseShare,
+  shareForInstance,
+  shareMustStop,
   shownTitle,
   startSteps,
   terminalBlocked,
@@ -165,6 +168,7 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
     null,
   )
   const [share, setShare] = useState<Share | null>(null)
+  const activeShare = shareForInstance(share, w.name)
   const [sharing, setSharing] = useState<{
     starting: boolean
     error: string | null
@@ -807,12 +811,31 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
     }
   }, [notice])
 
+  const stopSharing = useCallback((): void => {
+    setSharing({ starting: true, error: null })
+    shareStop().then(
+      () => {
+        setShare(null)
+        setSharing({ starting: false, error: null })
+      },
+      (error: unknown) => {
+        setSharing({ starting: false, error: errorMessage(error) })
+      },
+    )
+  }, [])
+
+  useEffect(
+    () =>
+      onMcpHttpStopped(() => {
+        setShare(null)
+        setSharing({ starting: false, error: null })
+      }),
+    [],
+  )
+
   useEffect(() => {
-    if (!live && share !== null) {
-      void shareStop()
-      setShare(null)
-    }
-  }, [live, share])
+    if (shareMustStop(share, w.name, live) && !sharing.starting) stopSharing()
+  }, [live, share, sharing.starting, stopSharing, w.name])
 
   const startSharing = (): void => {
     if (w.name === null) return
@@ -829,11 +852,6 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
       .catch((e: unknown) => {
         setSharing({ starting: false, error: errorMessage(e) })
       })
-  }
-
-  const stopSharing = (): void => {
-    void shareStop()
-    setShare(null)
   }
 
   const filesWindow = (): void => {
@@ -1035,7 +1053,7 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
         }
         checkpointsOpen={checkpoints}
         canShare={phase !== null && phase !== "missing"}
-        sharing={share !== null}
+        sharing={activeShare !== null}
         actualSize={actualSize}
         canActualSize={!resizable}
         open={open?.id ?? null}
@@ -1241,7 +1259,7 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
             <SharePanel
               instance={w.name}
               guestReady={guestReady}
-              share={share}
+              share={activeShare}
               starting={sharing.starting}
               error={sharing.error}
               onStart={startSharing}

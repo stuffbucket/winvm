@@ -201,7 +201,7 @@ describe("shareStart()", () => {
   it("resolves an early exit as Output and throws a timed-out handshake", async () => {
     rejection = {
       kind: "exit",
-      operation: "cua serve",
+      operation: "mcp serve",
       message: "no",
       stdout: "",
       stderr: "::error::busy\n",
@@ -211,11 +211,11 @@ describe("shareStart()", () => {
       detail: null,
     }
     expect((await shareStart("demo")).code).toBe(1)
-    rejection = { ...timeout, operation: "cua serve", timeoutMs: 60_000 }
+    rejection = { ...timeout, operation: "mcp serve", timeoutMs: 60_000 }
     const e: unknown = await shareStart("demo").catch((x: unknown) => x)
     expect(isSidecarError(e)).toBe(true)
     expect(errorMessage(e)).toBe(
-      copy("sidecar.timeout", { operation: "cua serve", seconds: "60" }),
+      copy("sidecar.timeout", { operation: "mcp serve", seconds: "60" }),
     )
   })
 })

@@ -17,10 +17,12 @@ import { basename, delimiter, dirname, join, resolve } from "node:path"
 import type { Args } from "./args"
 import { instanceName } from "./args"
 import * as mcp from "./mcp"
+import { serveHttp } from "./mcphttp"
 import { cliEntry, readMeta } from "./paths"
 
 export const USAGE =
   "usage: winvm mcp [-i name]                       the MCP server on stdio (what Claude starts)\n" +
+  "       winvm mcp serve [-i name] [--port 4241]   Streamable HTTP on localhost\n" +
   "       winvm mcp install claude-code|claude-desktop [-i name] [--json]\n" +
   "       winvm mcp uninstall claude-code|claude-desktop [-i name] [--json]\n" +
   "       winvm mcp status [-i name] [--json]"
@@ -558,6 +560,7 @@ function status(args: Args): number {
 export async function mcpCmd(args: Args): Promise<number> {
   const verb = positionals(args)[0]
   if (verb === undefined) return await mcp.serve(args)
+  if (verb === "serve") return await serveHttp(args)
   if (verb === "install" || verb === "uninstall") return change(args, verb)
   if (verb === "status") return status(args)
   console.error(USAGE)
