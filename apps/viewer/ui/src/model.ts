@@ -97,6 +97,7 @@ const Status = z.object({
   ]),
   vmStatus: z.string().nullable(),
   image: z.string().nullable(),
+  transient: z.enum(["build"]).nullable().optional(),
   pid: z.number().nullable(),
   uptimeSeconds: z.number().nullable(),
   cpus: z.number().nullable(),

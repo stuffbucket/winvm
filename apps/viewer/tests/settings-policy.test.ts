@@ -70,10 +70,12 @@ describe("machine policy settings", () => {
 
 const base = {
   phase: "running" as const,
+  setup: false,
   busy: false,
   hostReady: true,
   instance: true,
   forwardInput: true,
+  keyboardCaptured: false,
   resizable: true,
   modal: false,
   systemKeys: "allowed" as const,
@@ -109,8 +111,37 @@ describe("native toolbar parity", () => {
         expect(held[id]).toBe(false)
     }
   })
+  test("input commands require a running screen and actual capture state", () => {
+    const inputActions = [
+      "capture-keyboard",
+      "release-keyboard",
+      "allow-system-keys",
+      "send-windows-key",
+      "send-ctrl-alt-delete",
+    ]
+    const running = nativeMenuState(base)
+    expect(running["capture-keyboard"]).toBe(true)
+    expect(running["release-keyboard"]).toBe(false)
+    const captured = nativeMenuState({ ...base, keyboardCaptured: true })
+    expect(captured["capture-keyboard"]).toBe(false)
+    expect(captured["release-keyboard"]).toBe(true)
+    for (const phase of ["stopped", "missing"] as const) {
+      const unavailable = nativeMenuState({
+        ...base,
+        phase,
+        instance: phase !== "missing",
+        keyboardCaptured: true,
+      })
+      for (const id of inputActions) expect(unavailable[id]).toBe(false)
+    }
+  })
+
   test("modal and busy states cannot act on a background machine", () => {
-    const modal = nativeMenuState({ ...base, modal: true })
+    const modal = nativeMenuState({
+      ...base,
+      modal: true,
+      keyboardCaptured: true,
+    })
     expect(Object.entries(modal).filter(([, on]) => on)).toEqual([
       ["release-keyboard", true],
     ])
@@ -131,6 +162,22 @@ describe("native toolbar parity", () => {
       expect(busy[id]).toBe(false)
     expect(nativeMenuState({ ...base, phase: null })["vm-start"]).toBe(false)
   })
+  test("suppresses machine actions throughout first-run setup", () => {
+    const setup = nativeMenuState({
+      ...base,
+      phase: "missing",
+      instance: false,
+      forwardInput: false,
+      setup: true,
+    })
+    expect(setup.settings).toBe(true)
+    expect(
+      Object.entries(setup)
+        .filter(([id]) => id !== "settings")
+        .some(([, enabled]) => enabled),
+    ).toBe(false)
+  })
+
   test("offers the Accessibility explanation only while permission is missing", () => {
     expect(nativeMenuState(base)["allow-system-keys"]).toBe(false)
     expect(

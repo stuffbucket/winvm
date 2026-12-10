@@ -60,12 +60,65 @@ export const OverviewNoPicture = scenario("Overview, no picture", {
 
 export const OverviewOff = scenario("Overview, shut down", {
   query: { state: "stopped" },
+  ready: ".machine-picker",
   shows: ".overview:not(.overview--notes) .facts",
 })
 
 export const OverviewMissing = scenario("Overview, not created", {
   query: { state: "missing" },
   shows: ".overview__note .mono",
+})
+
+export const FirstRun = scenario("First run, Windows media", {
+  query: { firstRun: "1" },
+  ready: ".toolbar--setup",
+  shows: ".media-choices",
+})
+
+export const FirstRunDownloading = scenario("First run, downloading Windows", {
+  query: { firstRun: "1", downloadHold: "1" },
+  ready: ".toolbar--setup",
+  steps: async (app) => {
+    await press(app, "Get Windows 11")
+    await waitFor(app, ".media-download-progress")
+  },
+  shows: ".media-download-progress",
+})
+
+export const FirstRunDownloadFailure = scenario("First run, download failed", {
+  query: { firstRun: "1", downloadFail: "1" },
+  ready: ".toolbar--setup",
+  steps: async (app) => {
+    await press(app, "Get Windows 11")
+    await waitFor(app, ".callout--error")
+  },
+  shows: ".callout--error",
+})
+
+export const FirstRunSelected = scenario("First run, Windows selected", {
+  query: { firstRun: "1", media: "ready" },
+  ready: ".toolbar--setup",
+  shows: ".media-selection",
+})
+
+export const FirstRunBuilding = scenario("First run, installing Windows", {
+  query: { firstRun: "1", media: "ready", buildStage: "installing" },
+  ready: ".toolbar--setup",
+  steps: async (app) => {
+    await press(app, "Install and start Windows")
+    await waitFor(app, ".media-steps")
+  },
+  shows: ".media-steps [aria-current=step]",
+})
+
+export const FirstRunFailure = scenario("First run, installation failed", {
+  query: { firstRun: "1", media: "ready", buildFail: "1" },
+  ready: ".toolbar--setup",
+  steps: async (app) => {
+    await press(app, "Install and start Windows")
+    await waitFor(app, ".callout--error")
+  },
+  shows: ".media-selection",
 })
 
 export const ScreenRunning = scenario("Screen, running", {

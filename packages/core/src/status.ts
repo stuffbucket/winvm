@@ -100,6 +100,7 @@ export interface InstanceStatus {
   readonly state: State
   readonly vmStatus: string | null
   readonly image: string | null
+  readonly transient: "build" | null
   readonly snapshotsCapable: boolean | null
   readonly pid: number | null
   readonly uptimeSeconds: number | null
@@ -557,6 +558,7 @@ export async function gather(
       state: "missing",
       vmStatus: null,
       image: null,
+      transient: null,
       snapshotsCapable: null,
       pid: null,
       uptimeSeconds: null,
@@ -635,6 +637,7 @@ export async function gather(
     state,
     vmStatus,
     image: meta.image,
+    transient: meta.kind ?? null,
     snapshotsCapable: readImageMeta(meta.image)?.virtioBoot ?? null,
     pid,
     ...hostProcess(p, pid),

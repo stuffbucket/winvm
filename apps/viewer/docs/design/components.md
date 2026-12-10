@@ -12,16 +12,18 @@ token vocabulary in [`tokens.md`](tokens.md).
 
 Every `.btn`: min-height `--size-xl`, padding `--space-2` ×
 `--space-4`, `--text-sm` at `--weight-md`, `--radius-input`,
-`--border-width-hairline` border.
+`--border-width-hairline` border. Every variant has a distinct hover treatment,
+uses the shared focus ring, and keeps its idle treatment while disabled at reduced
+opacity.
 
 | Variant | Class | Size | Notes |
 |---------|-------|------|-------|
-| Primary | `btn--primary` | base | `--accent-fg` on `--accent` fill |
-| Secondary | `btn--secondary` | base | `--surface-control` fill, `--border-strong` border |
-| Ghost | `btn--ghost` | base | Transparent, `--text-base-color`; hover → `--surface-control` |
+| Primary | `btn--primary` | base | `--accent-fg` on `--accent` fill; mixed toward `--surface-base` on hover |
+| Secondary | `btn--secondary` | base | `--surface-control` fill, `--border-strong` border; stronger fill on hover |
+| Ghost | `btn--ghost` | base | Transparent with a `--border-strong` outline; `--surface-control` fill on hover |
 | Icon | `btn--icon` | `--size-xl` square | `--size-sm` glyph centered; needs an `aria-label` |
 | Small | `btn--sm` | min-height `--size-lg`, padding `--space-1` × `--space-3` | Sparingly; only in dense rows |
-| Destructive | `btn--destructive` | base | `--accent-destructive-foreground` on `--accent-destructive` |
+| Destructive | `btn--destructive` | base | `--accent-destructive-foreground` on `--accent-destructive`; mixed toward `--surface-base` on hover |
 
 ## Inputs
 
@@ -51,6 +53,19 @@ Every `.btn`: min-height `--size-xl`, padding `--space-2` ×
 - Radius: `--radius-card`.
 - Shadow: `--elevation-card` (barely visible on dark, where the
   surface step does the work).
+
+## First-run handoff
+
+The setup surface owns the display until the new VM produces a stable desktop
+frame. A successful `winvm start` means the process started; it does not mean a
+person can see Windows yet.
+
+- Mount `Screen` behind an opaque setup surface while it connects.
+- Remove setup only after `Screen` reports its first settled framebuffer update.
+  Its one-second blank-canvas fallback is not proof of a frame.
+- After 30 seconds, say that Windows is running but its screen did not appear.
+  Retrying reconnects the display without reinstalling or restarting Windows.
+- Keep guest input disabled until the setup surface has left.
 
 ## Checkpoint card
 

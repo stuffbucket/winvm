@@ -11,7 +11,7 @@ pub const AGENT_CONNECT_TIMEOUT: Duration = CONNECT_TIMEOUT;
 pub const SHARE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const TERM_GRACE: Duration = Duration::from_secs(2);
 
-const WITH_SUBCOMMANDS: &[&str] = &["share", "mcp", "saves", "files", "agent", "cua"];
+const WITH_SUBCOMMANDS: &[&str] = &["share", "mcp", "saves", "files", "agent", "cua", "media"];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Output {
@@ -416,6 +416,46 @@ pub async fn run_sidecar(
     }
 }
 
+struct StreamChild(CommandChild);
+
+impl Drop for StreamChild {
+    fn drop(&mut self) {
+        let _ = terminate_child(self.0.pid());
+    }
+}
+
+pub async fn run_sidecar_stream<F>(
+    app: &tauri::AppHandle,
+    args: &[String],
+    mut on_line: F,
+) -> Result<Output, Box<SidecarFailure>>
+where
+    F: FnMut(&str),
+{
+    let operation = operation_of(args);
+    let (mut rx, child) = spawn(app, &operation, args)?;
+    let _child = StreamChild(child);
+    let mut got = Collected::default();
+    loop {
+        let Some(event) = rx.recv().await else {
+            return Err(Box::new(got.lost(&operation)));
+        };
+        match &event {
+            CommandEvent::Stdout(bytes) | CommandEvent::Stderr(bytes) => {
+                for line in String::from_utf8_lossy(bytes).lines() {
+                    on_line(line);
+                }
+            }
+            _ => {}
+        }
+        match got.take(Some(event)) {
+            Step::More => {}
+            Step::Ended(ended) => return got.finish(&operation, &ended),
+            Step::Closed => return Err(Box::new(got.lost(&operation))),
+        }
+    }
+}
+
 pub async fn start_sidecar(
     app: &tauri::AppHandle,
     args: &[String],
@@ -785,7 +825,7 @@ mod tests {
             None,
         );
         match got.expect("ready") {
-            Finished::Ready { output, child } => {
+            Finished::Ready { output, child, .. } => {
                 assert_eq!(output.stdout, "serving on 127.0.0.1:7000\n  token abc\n");
                 assert_eq!(child.pid, 4242);
             }

@@ -175,6 +175,7 @@ describe("status formatting", () => {
     state: "running",
     vmStatus: "running",
     image: "win11-arm64",
+    transient: null,
     snapshotsCapable: true,
     pid: 123,
     uptimeSeconds: 600,

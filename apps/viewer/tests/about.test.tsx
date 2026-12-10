@@ -312,6 +312,7 @@ describe("the About window's links", () => {
       WEBSITE,
       SOURCE,
       ...CONTRIBUTORS.map((c) => c.url),
+      "https://www.microsoft.com/en-us/software-download/windows11arm64",
     ])
   })
 

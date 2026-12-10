@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 
 import {
+  buildWindowsImage,
+  downloadWindowsMedia,
   errorMessage,
   isSidecarError,
   normalizeSidecarFailure,
+  pickWindowsIso,
   SidecarError,
   type SidecarFailure,
   setDisplaySize,
   shareStart,
+  windowsMediaState,
   winvm,
 } from "../ui/src/backend"
 import { copy } from "./copy"
@@ -27,6 +31,7 @@ const timeout: SidecarFailure = {
 
 let rejection: unknown = null
 let answer: unknown = null
+let deliver = (_value: unknown): void => {}
 const asked: { cmd: string; args: unknown }[] = []
 
 const hadWindow = "window" in globalThis
@@ -34,14 +39,23 @@ beforeEach(() => {
   rejection = null
   answer = null
   asked.length = 0
+  deliver = (_value: unknown): void => {}
+  class FakeChannel {
+    constructor(onmessage: (value: unknown) => void) {
+      deliver = onmessage
+    }
+  }
   const invoke = (cmd: string, args?: unknown): Promise<unknown> => {
     asked.push({ cmd, args })
+    if (cmd === "windows_iso_folder") return Promise.resolve("/Users/test/isos")
     return rejection === null
       ? Promise.resolve(answer)
       : rejectLikeTauri(rejection)
   }
   if (!hadWindow) Object.assign(globalThis, { window: {} })
-  Object.assign(globalThis.window, { __TAURI__: { core: { invoke } } })
+  Object.assign(globalThis.window, {
+    __TAURI__: { core: { invoke, Channel: FakeChannel } },
+  })
 })
 afterEach(() => {
   delete (globalThis.window as { __TAURI__?: unknown }).__TAURI__
@@ -203,6 +217,77 @@ describe("shareStart()", () => {
     expect(errorMessage(e)).toBe(
       copy("sidecar.timeout", { operation: "cua serve", seconds: "60" }),
     )
+  })
+})
+
+describe("Windows media bridge", () => {
+  it("downloads through a validated progress channel and reads persisted state", async () => {
+    answer = "/managed/windows.iso"
+    const progress: unknown[] = []
+    const download = downloadWindowsMedia((next) => progress.push(next))
+    deliver({ kind: "contacting" })
+    deliver({ kind: "downloading", received: 25, total: 100 })
+    deliver({ kind: "private", url: "signed secret" })
+    expect(await download).toBe("/managed/windows.iso")
+    expect(progress).toEqual([
+      { kind: "contacting" },
+      { kind: "downloading", received: 25, total: 100 },
+    ])
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({ cmd: "windows_media_download" })
+    expect(asked[0]?.args).toHaveProperty("progress")
+
+    asked.length = 0
+    answer = { kind: "ready", path: "/managed/windows.iso" }
+    expect(await windowsMediaState()).toEqual({
+      kind: "ready",
+      path: "/managed/windows.iso",
+    })
+    expect(asked).toEqual([{ cmd: "windows_media_state", args: undefined }])
+
+    answer = { kind: "ready" }
+    await expect(windowsMediaState()).rejects.toThrow(
+      "invalid Windows media state",
+    )
+  })
+
+  it("uses a single-file ISO picker without copying the selection", async () => {
+    answer = "/external/Windows.iso"
+    expect(await pickWindowsIso("Choose Windows")).toBe("/external/Windows.iso")
+    expect(asked).toEqual([
+      { cmd: "windows_iso_folder", args: undefined },
+      {
+        cmd: "plugin:dialog|open",
+        args: {
+          options: {
+            multiple: false,
+            directory: false,
+            title: "Choose Windows",
+            defaultPath: "/Users/test/isos",
+            filters: [{ name: "Windows ISO", extensions: ["iso"] }],
+          },
+        },
+      },
+    ])
+  })
+
+  it("sends the chosen ISO and a validated progress channel to the image builder", async () => {
+    answer = { code: 0, stdout: "built\n", stderr: "" }
+    const progress: string[] = []
+    const built = buildWindowsImage("/managed/windows.iso", (next) => {
+      progress.push(next.kind)
+    })
+    deliver({ kind: "installing" })
+    deliver({ kind: "internal-detail", path: "/private/file" })
+
+    expect((await built).code).toBe(0)
+    expect(progress).toEqual(["installing"])
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({
+      cmd: "windows_image_build",
+      args: { iso: "/managed/windows.iso" },
+    })
+    expect(asked[0]?.args).toHaveProperty("progress")
   })
 })
 

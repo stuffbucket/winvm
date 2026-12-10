@@ -30,6 +30,7 @@ interface Machine {
   readonly title?: string | null
   readonly operation?: import("../ui/src/model").VmOperation | null
   readonly opId?: string
+  readonly transient?: "build" | null
 }
 
 const statusOf = (m: Machine) => ({
@@ -48,6 +49,7 @@ const statusOf = (m: Machine) => ({
   state: m.state,
   vmStatus: null,
   image: "win11-arm64",
+  transient: m.transient ?? null,
   pid:
     m.state === "running" || m.state === "paused" || m.state === "asleep"
       ? 4242
@@ -459,6 +461,11 @@ describe("orderCloseQueue", () => {
       statusOf({ name: "gone", state: "missing" }),
       statusOf({ name: "sleepy", state: "asleep" }),
       statusOf({ name: "up", state: "running" }),
+      statusOf({
+        name: "build-win11-arm64",
+        state: "running",
+        transient: "build",
+      }),
     ]
     expect(orderCloseQueue(list, null, new Set())).toEqual([
       "booting",

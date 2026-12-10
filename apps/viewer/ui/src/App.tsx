@@ -1,23 +1,35 @@
 import type { Size } from "@winvm/displayfit"
 import type { CSSProperties, JSX } from "react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react"
 
 import {
   type Action,
   agentFetch,
   announceTitle,
+  buildWindowsImage,
+  downloadWindowsMedia,
   errorMessage,
   GUEST_FOLDERS_IN_FINDER,
   type GuestShare,
   installedShells,
+  isSidecarError,
   noteInput,
   onFileDrop,
   onMenu,
   openAccessibilitySettings,
   openFiles,
+  openLink,
   openShareInFinder,
   openTerminal,
   outputText,
+  pickWindowsIso,
   popupActions,
   popupMenu,
   revealInFinder,
@@ -27,9 +39,9 @@ import {
   setWindowTitle,
   shareStart,
   shareStop,
-  showWindow,
   systemKeysStatus,
   trace,
+  windowsMediaState,
   winvm,
 } from "./backend"
 import { ConfirmDialog } from "./components/ConfirmDialog"
@@ -58,6 +70,14 @@ import {
   type NewMachine,
   NewMachineDialog,
 } from "./features/machines/NewMachineDialog"
+import { MICROSOFT_WINDOWS_URL } from "./features/media/constants"
+import {
+  downloadFailureReason,
+  initialWindowsSetupState,
+  windowsSetupHoldsScreen,
+  windowsSetupReducer,
+} from "./features/media/state"
+import { WindowsMediaSetup } from "./features/media/WindowsMediaSetup"
 import { type Notice, Notices } from "./features/notices/Notices"
 import { OperationOverlay } from "./features/operation/OperationOverlay"
 import { Overview } from "./features/overview/Overview"
@@ -110,6 +130,8 @@ type Confirm = { kind: "stop" | "reboot" | "kill" }
 
 const DISPLAY_WAIT_MS = 2000
 const DISPLAY_REQUEST_TIMEOUT_MS = 22_000
+const FIRST_DESKTOP_FRAME_TIMEOUT_MS = 30_000
+
 const NOTICE_DISMISS_MS = 8000
 
 const CONFIRM_ACTION: Record<Confirm["kind"], string> = {
@@ -123,7 +145,11 @@ const PANEL_LABEL: Record<PanelId, string> = {
   share: "action.share",
 }
 
-export function App(): JSX.Element {
+interface AppProps {
+  readonly fixtureLabel?: string | null
+}
+
+export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
   const w = useWinvm()
   const close = useCloseFlow(w)
   const closeFailed = close.state.kind === "failed" ? close.state : null
@@ -148,6 +174,22 @@ export function App(): JSX.Element {
   const [reference, setReference] = useState<{ text: string | null } | null>(
     null,
   )
+  const [firstRunImages, setFirstRunImages] = useState<string[] | null>(null)
+  const [windowsSetup, dispatchWindowsSetup] = useReducer(
+    windowsSetupReducer,
+    initialWindowsSetupState,
+  )
+  const waitingForDesktop =
+    windowsSetup.kind === "starting" && windowsSetup.step === "display"
+  useEffect(() => {
+    if (!waitingForDesktop) return
+    const timeout = setTimeout(() => {
+      dispatchWindowsSetup({ kind: "displayTimedOut" })
+    }, FIRST_DESKTOP_FRAME_TIMEOUT_MS)
+    return () => {
+      clearTimeout(timeout)
+    }
+  }, [waitingForDesktop])
   const [dropping, setDropping] = useState(false)
   const [checkpoints, setCheckpoints] = useState(false)
   const [closeCheckpoints, setCloseCheckpoints] = useState(0)
@@ -180,9 +222,30 @@ export function App(): JSX.Element {
     })
   }, [w.name])
 
-  useEffect(() => {
-    showWindow()
+  const loadFirstRunImages = useCallback(async (): Promise<string[]> => {
+    try {
+      const out = await winvm("ls", "--json")
+      if (out.code !== 0)
+        throw new Error(outputText(out) || "winvm ls did not return images")
+      const found = parseImages(out.stdout)
+      setFirstRunImages(found)
+      return found
+    } catch {
+      setFirstRunImages(null)
+      return []
+    }
   }, [])
+
+  useEffect(() => {
+    void loadFirstRunImages()
+    windowsMediaState()
+      .then((state) => {
+        dispatchWindowsSetup({ kind: "nativeMediaChanged", state })
+      })
+      .catch(() => {
+        dispatchWindowsSetup({ kind: "downloadFailed", reason: "unknown" })
+      })
+  }, [loadFirstRunImages])
   useEffect(() => {
     const refresh = (): void => {
       systemKeysStatus()
@@ -217,6 +280,16 @@ export function App(): JSX.Element {
   const frozen = isFrozen(phase)
   const held = phase === "paused" || phase === "asleep" ? phase : null
   const operating = w.operation !== null
+  useEffect(() => {
+    if (phase !== "missing" || w.names.length !== 0) return
+    const refresh = (): void => {
+      void loadFirstRunImages()
+    }
+    window.addEventListener("focus", refresh)
+    return () => {
+      window.removeEventListener("focus", refresh)
+    }
+  }, [phase, w.names.length, loadFirstRunImages])
   const protect = async (): Promise<void> => {
     const stowed = await w.act("stow")
     if (stowed?.code === 0) await w.act("start")
@@ -237,15 +310,24 @@ export function App(): JSX.Element {
       `input: ${input.forward ? "to the guest" : `held back (${input.why ?? "?"})`}; phase ${String(phase)}, verb ${String(w.busy)}`,
     )
   }, [input.forward, input.why, phase, w.busy])
-  const guestReady = phase === "running" && !operating
+  const installingWindows =
+    windowsSetup.kind === "building" || windowsSetup.kind === "starting"
+  const setupMode =
+    windowsSetupHoldsScreen(windowsSetup) ||
+    (phase === "missing" &&
+      w.names.length === 0 &&
+      firstRunImages !== null &&
+      firstRunImages.length === 0)
+  const protectedBusy = operating || installingWindows
+  const guestReady = phase === "running" && !protectedBusy
   const hostReady = w.checks === null || w.checks.ready
   const c = controls(
     phase ?? "missing",
-    operating || phase === null || !hostReady,
+    protectedBusy || phase === null || !hostReady,
   )
   const blocked = terminalBlocked(
     phase ?? "missing",
-    operating || phase === null || !hostReady,
+    protectedBusy || phase === null || !hostReady,
   )
   const display = displaySize(w.status?.screen ?? null)
   const liveSource = useCallback(
@@ -589,10 +671,12 @@ export function App(): JSX.Element {
 
   const menuEnabled = nativeMenuState({
     phase,
+    setup: setupMode,
     busy: operating,
     hostReady,
     instance: w.name !== null,
     forwardInput: input.forward,
+    keyboardCaptured,
     resizable,
     modal:
       checkpoints ||
@@ -825,6 +909,84 @@ export function App(): JSX.Element {
     })
   }
 
+  const getWindows = (): void => {
+    dispatchWindowsSetup({ kind: "downloadStarted" })
+    downloadWindowsMedia((progress) => {
+      dispatchWindowsSetup({ kind: "downloadProgressed", progress })
+    })
+      .then((path) => {
+        dispatchWindowsSetup({ kind: "downloadSucceeded", path })
+      })
+      .catch((error: unknown) => {
+        trace(`Windows download failed: ${errorMessage(error)}`)
+        dispatchWindowsSetup({
+          kind: "downloadFailed",
+          reason: downloadFailureReason({
+            detail: isSidecarError(error) ? error.failure.detail : null,
+            message: errorMessage(error),
+          }),
+        })
+      })
+  }
+
+  const chooseWindowsIso = (): void => {
+    pickWindowsIso(t("media.chooseTitle"))
+      .then((path) => {
+        if (path !== null)
+          dispatchWindowsSetup({ kind: "selectedExternal", path })
+      })
+      .catch((error: unknown) => {
+        trace(`Choosing a Windows installer failed: ${errorMessage(error)}`)
+      })
+  }
+
+  const startBuiltWindows = (retry: boolean): void => {
+    if (retry) dispatchWindowsSetup({ kind: "startRetry" })
+    void w
+      .refresh()
+      .then(async () => await w.act("start"))
+      .then((result) => {
+        dispatchWindowsSetup({
+          kind:
+            result !== null && result.code === 0
+              ? "startSucceeded"
+              : "startFailed",
+        })
+      })
+      .catch((error: unknown) => {
+        trace(`Starting the new Windows machine failed: ${errorMessage(error)}`)
+        dispatchWindowsSetup({ kind: "startFailed" })
+      })
+  }
+
+  const buildWindows = (): void => {
+    const selection =
+      windowsSetup.kind === "ready"
+        ? windowsSetup.selection
+        : windowsSetup.kind === "failed" && windowsSetup.at === "build"
+          ? windowsSetup.selection
+          : null
+    if (selection === null) return
+    dispatchWindowsSetup({ kind: "buildStarted" })
+    buildWindowsImage(selection.path, (progress) => {
+      dispatchWindowsSetup({ kind: "buildProgressed", progress })
+    })
+      .then(async (out) => {
+        if (out.code !== 0) {
+          trace(`Windows image build failed: ${outputText(out)}`)
+          dispatchWindowsSetup({ kind: "buildFailed" })
+          return
+        }
+        await loadFirstRunImages()
+        dispatchWindowsSetup({ kind: "buildSucceeded" })
+        startBuiltWindows(false)
+      })
+      .catch((error: unknown) => {
+        trace(`Windows image build failed: ${errorMessage(error)}`)
+        dispatchWindowsSetup({ kind: "buildFailed" })
+      })
+  }
+
   const frame = {
     "--display-ratio": String(display.width / display.height),
     "--display-width": `${String(display.width)}px`,
@@ -833,11 +995,17 @@ export function App(): JSX.Element {
   return (
     <div
       className="viewer"
-      data-busy={operating}
+      data-busy={protectedBusy}
       {...(checkpoints ? { inert: "" } : {})}
     >
+      {fixtureLabel !== null && (
+        <div className="fixture-label" role="status">
+          TEST - {fixtureLabel}
+        </div>
+      )}
       <div className="busybar" aria-hidden="true" />
       <Toolbar
+        mode={setupMode ? "setup" : "machine"}
         picker={{
           names: w.names,
           name: w.name,
@@ -945,14 +1113,14 @@ export function App(): JSX.Element {
               className={cx(
                 "display",
                 actualSize && !resizable && "display--actual",
-                resizable && showScreen && "display--live",
-                !showScreen && "display--fill",
+                resizable && showScreen && !setupMode && "display--live",
+                (!showScreen || setupMode) && "display--fill",
                 (showScreen || bridging) && "display--on",
                 dropping && "display--drop",
               )}
               style={frame}
             >
-              {showScreen ? (
+              {showScreen && (
                 <Screen
                   ref={screen}
                   connection={w.connection}
@@ -962,34 +1130,63 @@ export function App(): JSX.Element {
                     else setKeyboardCaptured(false)
                   }}
                   onSystemKeys={noteSystemKeys}
-                  forwardInput={input.forward && !settingsOpen && !checkpoints}
+                  forwardInput={
+                    input.forward && !settingsOpen && !checkpoints && !setupMode
+                  }
                   resizable={resizable}
                   onGuestSize={resizeGuest}
                   frozen={frozen}
-                  ready={guestReady && !checkpoints}
+                  ready={guestReady && !checkpoints && !setupMode}
                   asleep={phase === "asleep"}
                   waking={w.busy === "wake"}
                   onWake={wake}
                   overlay={pauseOverlay}
                   onInput={() => inputNotes?.seen(Date.now())}
-                />
-              ) : bridging ? (
-                <div className="screen" aria-hidden="true" />
-              ) : (
-                <Overview
-                  instance={w.name}
-                  title={title ?? undefined}
-                  hasTitle={w.name !== null && titles[w.name] != null}
-                  onRename={w.name === null ? undefined : rename}
-                  phase={phase}
-                  status={w.status}
-                  steps={steps}
-                  canStart={c.start}
-                  onStart={() => {
-                    run("start")
+                  onFirstFrame={() => {
+                    dispatchWindowsSetup({ kind: "desktopReady" })
                   }}
                 />
               )}
+              {setupMode ? (
+                <WindowsMediaSetup
+                  state={windowsSetup}
+                  onDownload={getWindows}
+                  onChoose={chooseWindowsIso}
+                  onBuild={buildWindows}
+                  onStart={() => {
+                    startBuiltWindows(true)
+                  }}
+                  onDisplayRetry={() => {
+                    dispatchWindowsSetup({ kind: "displayRetry" })
+                    screen.current?.reconnect()
+                  }}
+                  onOpenMicrosoft={() => {
+                    openLink(MICROSOFT_WINDOWS_URL).catch((error: unknown) => {
+                      trace(
+                        `Opening Microsoft's download page failed: ${errorMessage(error)}`,
+                      )
+                    })
+                  }}
+                />
+              ) : !showScreen ? (
+                bridging ? (
+                  <div className="screen" aria-hidden="true" />
+                ) : (
+                  <Overview
+                    instance={w.name}
+                    title={title ?? undefined}
+                    hasTitle={w.name !== null && titles[w.name] != null}
+                    onRename={w.name === null ? undefined : rename}
+                    phase={phase}
+                    status={w.status}
+                    steps={steps}
+                    canStart={c.start}
+                    onStart={() => {
+                      run("start")
+                    }}
+                  />
+                )
+              ) : null}
               {dropping && (
                 <div className="display__drop" aria-hidden="true">
                   <p>

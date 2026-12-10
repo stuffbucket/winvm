@@ -207,7 +207,8 @@
   }
 
   const query = new URLSearchParams(location.search)
-  const state = query.get("state") ?? "running"
+  const firstRun = query.get("firstRun") === "1"
+  const state = firstRun ? "missing" : (query.get("state") ?? "running")
   if (state === "stowed") {
     saves.push({
       name: "stow",
@@ -231,7 +232,7 @@
     title: "Work PC",
     state,
     vmStatus: state === "stowed" ? "stopped" : "running",
-    image: "win11-arm64",
+    image: state === "missing" ? null : "win11-arm64",
     pid: 4242,
     uptimeSeconds: 5400,
     cpus: 4,
@@ -314,6 +315,10 @@
     const [verb, ...rest] = args
     if (verb === "status") {
       const target = rest[rest.indexOf("-i") + 1]
+      if (firstRun)
+        return rest.includes("-i")
+          ? out({ ...status, name: target ?? "default" }, 1)
+          : out({ instances: [] })
       const more = (query.get("machines") ?? "")
         .split(",")
         .filter(Boolean)
@@ -398,6 +403,13 @@
     }
     if (verb === "doctor")
       return out({ ready: true, checks: [], timeMachine: "ok" })
+    if (verb === "ls")
+      return out({
+        images: firstRun
+          ? []
+          : [{ name: "win11-arm64", bytes: GiB, created: at(0, 9, 0) }],
+        instances: firstRun ? [] : [{ name: status.name }],
+      })
     if (verb === "open")
       return query.get("screen") === "1"
         ? out({ display: 0, vncPort: 5900, websocketPort: 1, password: "x" })
@@ -547,10 +559,41 @@
   const listeners = new Map()
   window.__TAURI__ = {
     core: {
+      Channel: class {
+        constructor(onmessage) {
+          this.onmessage = onmessage
+        }
+      },
       async invoke(cmd, args = {}) {
         if (cmd === "winvm") return await run(args.args)
         if (cmd === "checkpoint_image") return await picture(args.path)
         if (cmd === "instance_usage") return usage()
+        if (cmd === "fixture_label") return null
+        if (cmd === "windows_media_state")
+          return query.get("media") === "ready"
+            ? { kind: "ready", path: "/managed/Windows 11.iso" }
+            : { kind: "idle" }
+        if (cmd === "windows_media_download") {
+          args.progress.onmessage({ kind: "contacting" })
+          if (query.get("downloadFail") === "1")
+            throw new Error("Microsoft did not issue a Windows download link")
+          args.progress.onmessage({
+            kind: "downloading",
+            received: 25,
+            total: 100,
+          })
+          if (query.get("downloadHold") === "1")
+            return await new Promise(() => {})
+          return "/managed/Windows 11.iso"
+        }
+        if (cmd === "windows_image_build") {
+          args.progress.onmessage({
+            kind: query.get("buildStage") ?? "installing",
+          })
+          if (query.get("buildFail") === "1")
+            return out("::error::private keeper.sock detail", 1)
+          return await new Promise(() => {})
+        }
         if (cmd === "agent_fetch") throw new Error("no agent in the fake")
         if (cmd === "trace" || cmd === "set_system_keyboard_capture")
           return null
