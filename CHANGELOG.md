@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.6](https://github.com/stuffbucket/winvm/compare/v0.1.5...v0.1.6) (2026-12-10)
+
+### Features
+
+* Set up Windows entirely in the app. winvm can obtain the official Windows 11 ARM64 English installer from Microsoft, or use an existing ISO, then validate it, show installation progress, build the image, start the first VM, and reveal its first stable desktop frame. Downloads and raw setup logs stay under winvm's state directory, with specific retry paths for download, validation, build, start, and display failures ([1f8ba2d](https://github.com/stuffbucket/winvm/commit/1f8ba2d34484c721793fa420c745f641731c757e)).
+* Replace winvm's hand-written MCP protocol layer with the official SDK. Claude Code and Claude Desktop keep their local stdio integration; local agents can also use authenticated Streamable HTTP at `127.0.0.1:4241`, with progress notifications and cancellation for commands and file copies. The viewer can start and stop that server and shows its bound VM, address, and bearer token ([fd5a003](https://github.com/stuffbucket/winvm/commit/fd5a003e479854058f9030dd6bc03bcb76bba0ee)).
+
+### Improvements and fixes
+
+* Keep first-run setup as the only interaction surface until both VM startup and a real desktop frame succeed. Hide installer scratch VMs from normal machine and close flows, retain precise media-validation failures, disable irrelevant machine/input controls during setup, and make every retry state explicit ([1f8ba2d](https://github.com/stuffbucket/winvm/commit/1f8ba2d34484c721793fa420c745f641731c757e)).
+* Make HTTP MCP ownership and shutdown deterministic: one server owns the state, unexpected exits clear the viewer, Stop waits for process and lock cleanup, switching VMs cannot leave an agent targeting the previous guest, and cancellation kills the Windows process tree or stops folder copies between files ([fd5a003](https://github.com/stuffbucket/winvm/commit/fd5a003e479854058f9030dd6bc03bcb76bba0ee), [d32f2a8](https://github.com/stuffbucket/winvm/commit/d32f2a8e1038c3230cccf8edb3ae60f5b3dcad15)).
+* Publish a focused Pages guide set for setup and daily use. Contributor, architecture, and release-operator material now stays in the repository, and broken public links fail the Pages build ([9c11353](https://github.com/stuffbucket/winvm/commit/9c11353c3e82ecd26e85fbedc6e85cf4af4c61b3)).
+
+### Compatibility and operations
+
+* Existing images, instances, saves, and checkpoints remain compatible. The pinned QEMU/runtime stays at 11.1.2-2.
+* The native viewer moves to Tauri 2.12.7 and Wry 0.57.4. This is a patch-level app dependency update; it does not change virtual hardware or saved-state compatibility.
+* Local MCP stdio entries keep the same command shape. Streamable HTTP is optional, loopback-only, bearer-authenticated, modern MCP `2026-07-28`, and uses fixed port 4241 unless `--port` is given.
+
 ## [0.1.5](https://github.com/stuffbucket/winvm/compare/v0.1.4...v0.1.5) (2026-12-09)
 
 ### Features
