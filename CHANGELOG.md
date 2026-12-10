@@ -17,7 +17,7 @@
 
 * Existing images, instances, saves, and checkpoints remain compatible. The pinned QEMU/runtime stays at 11.1.2-2.
 * The native viewer moves to Tauri 2.12.7 and Wry 0.57.4. This is a patch-level app dependency update; it does not change virtual hardware or saved-state compatibility.
-* Local MCP stdio entries keep the same command shape. Streamable HTTP is optional, loopback-only, bearer-authenticated, modern MCP `2026-07-28`, and uses fixed port 4241 unless `--port` is given.
+* Local MCP stdio entries keep the same command shape. Optional Streamable HTTP is loopback-only, bearer-authenticated, uses modern MCP `2026-07-28`, and defaults to fixed port 4241 unless `--port` is given.
 
 ## [0.1.5](https://github.com/stuffbucket/winvm/compare/v0.1.4...v0.1.5) (2026-12-09)
 
