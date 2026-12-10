@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.6](https://github.com/stuffbucket/winvm/compare/v0.1.5...v0.1.6) (2026-12-10)
+
+
+### Features
+
+* **mcp:** add official streaming transports ([fd5a003](https://github.com/stuffbucket/winvm/commit/fd5a003e479854058f9030dd6bc03bcb76bba0ee))
+* **mcp:** add official streaming transports ([170ffae](https://github.com/stuffbucket/winvm/commit/170ffae4b5d6016640a0bef70477778d1b9b9ecf))
+* **viewer:** complete Windows first-run setup ([1f8ba2d](https://github.com/stuffbucket/winvm/commit/1f8ba2d34484c721793fa420c745f641731c757e))
+* **viewer:** complete Windows first-run setup ([2ebac12](https://github.com/stuffbucket/winvm/commit/2ebac1241d3b363d70d0a3ca132088213d6dd0bc))
+* **viewer:** complete Windows first-run setup ([5a073df](https://github.com/stuffbucket/winvm/commit/5a073df9b5e031130c1521c0f36b9982c9209e2e))
+
+
+### Bug Fixes
+
+* **mcp:** keep native stop lifecycle clean ([d32f2a8](https://github.com/stuffbucket/winvm/commit/d32f2a8e1038c3230cccf8edb3ae60f5b3dcad15))
+
 ## [0.1.5](https://github.com/stuffbucket/winvm/compare/v0.1.4...v0.1.5) (2026-12-09)
 
 ### Features
