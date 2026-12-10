@@ -389,10 +389,6 @@ async fn share_start(
 }
 
 #[tauri::command]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "tauri injects the AppHandle by value; a command cannot take a reference to it"
-)]
 async fn share_stop(app: tauri::AppHandle) -> Result<(), String> {
     stop_sharing(&app.state::<Sharing>()).await
 }
