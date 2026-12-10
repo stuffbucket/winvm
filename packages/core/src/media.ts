@@ -2,16 +2,19 @@ import type { Dirent } from "node:fs"
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { resolve } from "node:path"
-import { media, mediaDir, PACKAGE_DIR, pinnedBunVersion } from "./paths"
+import { home, media, mediaDir, PACKAGE_DIR, pinnedBunVersion } from "./paths"
 import { capture, download, quiet, run } from "./shell"
 
 const ASSETS = resolve(PACKAGE_DIR, "assets")
@@ -100,6 +103,8 @@ export function resolveWindowsIso(explicit: string | undefined): string | null {
     return path
   }
   if (existsSync(media.iso())) return media.iso()
+  const managed = managedWindowsIsoPaths().ready
+  if (existsSync(managed)) return managed
 
   const found = discoverIsos()
   const [only] = found
@@ -164,7 +169,34 @@ export const ISO_SOURCE =
   "https://www.microsoft.com/en-us/software-download/windows11arm64 " +
   "(multi-edition ARM64, no sign-in; the generated link expires after 24h)"
 
-export function checkIsoIsArm64(iso: string): boolean {
+export interface ManagedWindowsIsoPaths {
+  readonly partial: string
+  readonly ready: string
+  readonly lock: string
+  readonly log: string
+}
+
+export const managedWindowsIsoPaths = (): ManagedWindowsIsoPaths => ({
+  partial: resolve(mediaDir(), "windows.partial.iso"),
+  ready: resolve(mediaDir(), "windows.iso"),
+  lock: resolve(mediaDir(), "windows.iso.download.lock"),
+  log: resolve(home(), "logs/windows-setup.log"),
+})
+
+export type WindowsIsoInspection =
+  | { readonly kind: "unreadable" }
+  | {
+      readonly kind: "mounted"
+      readonly arm64: boolean
+      readonly windows: boolean
+    }
+
+type IsoInspector = (iso: string) => WindowsIsoInspection
+
+const existsAny = (root: string, paths: readonly string[]): boolean =>
+  paths.some((path) => existsSync(resolve(root, path)))
+
+export function inspectWindowsIso(iso: string): WindowsIsoInspection {
   const mnt = mkdtempSync(resolve(tmpdir(), "winvm-iso-"))
   try {
     if (
@@ -177,23 +209,129 @@ export function checkIsoIsArm64(iso: string): boolean {
         iso,
       ]) !== 0
     ) {
-      console.warn(
-        `warning: could not mount ${iso} to check its architecture; continuing`,
-      )
-      return true
+      return { kind: "unreadable" }
     }
-    const ok =
-      existsSync(resolve(mnt, "efi/boot/bootaa64.efi")) ||
-      existsSync(resolve(mnt, "EFI/BOOT/BOOTAA64.EFI"))
-    if (!ok) {
-      console.error(
-        `::error::${iso} has no \\efi\\boot\\bootaa64.efi, so it is not Windows ARM64 media.\n  ${ISO_SOURCE}`,
-      )
+    return {
+      kind: "mounted",
+      arm64: existsAny(mnt, ["efi/boot/bootaa64.efi", "EFI/BOOT/BOOTAA64.EFI"]),
+      windows: existsAny(mnt, [
+        "sources/install.wim",
+        "sources/install.esd",
+        "SOURCES/INSTALL.WIM",
+        "SOURCES/INSTALL.ESD",
+      ]),
     }
-    return ok
   } finally {
     quiet("hdiutil", ["detach", mnt])
     rmSync(mnt, { recursive: true, force: true })
+  }
+}
+
+export function checkIsoIsArm64(iso: string): boolean {
+  const inspection = inspectWindowsIso(iso)
+  if (inspection.kind === "unreadable") {
+    console.warn(
+      `warning: could not mount ${iso} to check its architecture; continuing`,
+    )
+    return true
+  }
+  if (inspection.arm64) return true
+  console.error(
+    `::error::${iso} has no \\efi\\boot\\bootaa64.efi, so it is not Windows ARM64 media.\n  ${ISO_SOURCE}`,
+  )
+  return false
+}
+
+export type ManagedWindowsIsoPromotion =
+  | { readonly kind: "ready"; readonly path: string }
+  | {
+      readonly kind: "failed"
+      readonly reason:
+        | "missing"
+        | "not-regular"
+        | "unreadable"
+        | "wrong-architecture"
+        | "not-windows"
+      readonly message: string
+    }
+
+interface PromotionOptions {
+  readonly paths?: ManagedWindowsIsoPaths
+  readonly inspect?: IsoInspector
+}
+
+export function promoteManagedWindowsIso(
+  options: PromotionOptions = {},
+): ManagedWindowsIsoPromotion {
+  const paths = options.paths ?? managedWindowsIsoPaths()
+  const inspect = options.inspect ?? inspectWindowsIso
+  let regular = false
+  try {
+    regular = lstatSync(paths.partial).isFile()
+  } catch {
+    return {
+      kind: "failed",
+      reason: "missing",
+      message: "The Windows download is missing. Start the download again.",
+    }
+  }
+  if (!regular) {
+    return {
+      kind: "failed",
+      reason: "not-regular",
+      message: "The Windows download is not a regular file.",
+    }
+  }
+  const inspection = inspect(paths.partial)
+  if (inspection.kind === "unreadable") {
+    return {
+      kind: "failed",
+      reason: "unreadable",
+      message: "The downloaded file is not a readable ISO.",
+    }
+  }
+  if (!inspection.arm64) {
+    return {
+      kind: "failed",
+      reason: "wrong-architecture",
+      message: "The downloaded ISO is not Windows ARM64 media.",
+    }
+  }
+  if (!inspection.windows) {
+    return {
+      kind: "failed",
+      reason: "not-windows",
+      message:
+        "The downloaded ISO does not contain Windows installation files.",
+    }
+  }
+  renameSync(paths.partial, paths.ready)
+  return { kind: "ready", path: paths.ready }
+}
+
+export function finishManagedWindowsIso(
+  options: PromotionOptions = {},
+): ManagedWindowsIsoPromotion {
+  const paths = options.paths ?? managedWindowsIsoPaths()
+  const result = promoteManagedWindowsIso({
+    paths,
+    ...(options.inspect === undefined ? {} : { inspect: options.inspect }),
+  })
+  if (result.kind === "failed") rmSync(paths.partial, { force: true })
+  return result
+}
+
+export function rememberWindowsIso(source: string): void {
+  const alias = media.iso()
+  if (resolve(source) === resolve(alias)) return
+  mkdirSync(mediaDir(), { recursive: true })
+  const temporary = `${alias}.${String(process.pid)}.tmp`
+  rmSync(temporary, { force: true })
+  try {
+    symlinkSync(source, temporary)
+    renameSync(temporary, alias)
+  } finally {
+    rmSync(temporary, { force: true })
   }
 }
 

@@ -64,6 +64,7 @@ const stopped = (name: string): Record<string, unknown> => ({
   state: "stopped",
   vmStatus: null,
   image: "win11-arm64",
+  transient: name === "build-win11-arm64" ? "build" : null,
   pid: null,
   uptimeSeconds: null,
   cpus: 4,
@@ -94,6 +95,7 @@ function idleMachine(names: readonly string[]): Machine {
     if (SPAWNING.has(cmd)) spawns.push([cmd, ...args])
     if (cmd === "events_state")
       return Promise.resolve({ up: true, restarts: 0 })
+    if (cmd === "windows_media_state") return Promise.resolve({ kind: "idle" })
     if (cmd === "close_state")
       return Promise.resolve({
         state: "idle",
@@ -119,6 +121,17 @@ function idleMachine(names: readonly string[]): Machine {
     }
     if (args[0] === "doctor")
       return Promise.resolve(ok({ ready: true, checks: [], timeMachine: "" }))
+    if (args[0] === "ls")
+      return Promise.resolve(
+        ok({
+          images:
+            names.length === 0
+              ? []
+              : [{ name: "win11-arm64", bytes: 1, created: "now" }],
+          instances: [],
+          media: [],
+        }),
+      )
     return Promise.resolve({ code: 0, stdout: "", stderr: "" })
   }
   const listen = (
@@ -176,6 +189,60 @@ async function spawnsPerMinute(
     verbs: [...new Set(steady.map((s) => s.slice(0, 3).join(" ")))],
   }
 }
+
+describe("real first-run detection", () => {
+  it("labels an isolated native fixture in visible UI", async () => {
+    idleMachine([])
+    render(<App fixtureLabel="Issue 79 acceptance" />)
+    await flush()
+    expect(document.querySelector(".fixture-label")?.textContent).toBe(
+      "TEST - Issue 79 acceptance",
+    )
+    expect(document.querySelector(".toolbar--setup")).not.toBeNull()
+  })
+
+  it("shows managed Windows setup only when both machines and images are empty", async () => {
+    idleMachine([])
+    render(<App />)
+    await flush()
+    expect(document.body.textContent).toContain("Get Windows from Microsoft")
+    expect(document.querySelector(".toolbar--setup")).not.toBeNull()
+    expect(document.querySelector(".machine-picker")).toBeNull()
+    expect(document.querySelectorAll(".toolbar button")).toHaveLength(0)
+  })
+
+  it("keeps the normal machine overview when an image already exists", async () => {
+    idleMachine(["demo"])
+    render(<App />)
+    await flush()
+    expect(document.body.textContent).not.toContain(
+      "Get Windows from Microsoft",
+    )
+    expect(document.body.textContent).toContain("Windows machine demo is off")
+    expect(document.querySelector(".toolbar--setup")).toBeNull()
+    expect(document.querySelector(".machine-picker")).not.toBeNull()
+    expect(document.querySelectorAll(".toolbar button").length).toBeGreaterThan(
+      0,
+    )
+  })
+
+  it("keeps a marked image-build scratch VM out of the machine UI", async () => {
+    idleMachine(["build-win11-arm64", "demo"])
+    render(<App />)
+    await flush()
+    expect(document.body.textContent).toContain("Windows machine demo is off")
+    expect(document.body.textContent).not.toContain("build-win11-arm64")
+  })
+
+  it("keeps an ordinary user instance whose name starts with build-", async () => {
+    idleMachine(["build-work"])
+    render(<App />)
+    await flush()
+    expect(document.body.textContent).toContain(
+      "Windows machine build-work is off",
+    )
+  })
+})
 
 describe("CLI processes the viewer spawns on an idle machine with no VM running", () => {
   it("with no machines at all, reads once a minute and the list every ten minutes once the stream is up", async () => {

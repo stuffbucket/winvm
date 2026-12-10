@@ -63,11 +63,13 @@ interface ScreenProps {
   onWake?: () => void
   readonly overlay?: boolean
   onInput?: () => void
+  onFirstFrame?: () => void
 }
 
 export interface ScreenHandle {
   sendWindowsKey(): void
   sendCtrlAltDelete(): void
+  reconnect(): void
 }
 
 type View = "connecting" | "connected" | "lost" | "refused"
@@ -99,6 +101,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     onWake,
     overlay = true,
     onInput,
+    onFirstFrame,
   },
   ref,
 ): JSX.Element {
@@ -153,6 +156,8 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
   captured.current = keyboardCaptured
   const inputSeen = useRef(onInput)
   inputSeen.current = onInput
+  const firstFrameSeen = useRef(onFirstFrame)
+  firstFrameSeen.current = onFirstFrame
   const captureChanged = useRef(onKeyboardCaptured)
   captureChanged.current = onKeyboardCaptured
   const systemKeysChanged = useRef(onSystemKeys)
@@ -180,6 +185,9 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
             conn.sendKey(keysym, code, down)
           })
         }
+      },
+      reconnect: () => {
+        setAttempt((current) => current + 1)
       },
     }),
     [],
@@ -257,6 +265,7 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     setView("connecting")
     setPainted(false)
     let firstFrame: ReturnType<typeof setTimeout> | undefined
+    let reportedFirstFrame = false
     const pointer = new GuestPointerRouter((point) => {
       if (conn === null) return
       const canvas = el.querySelector("canvas")
@@ -431,6 +440,10 @@ export const Screen = forwardRef<ScreenHandle, ScreenProps>(function Screen(
     const frames = new FrameSettler((size) => {
       clearTimeout(firstFrame)
       setPainted(true)
+      if (!reportedFirstFrame) {
+        reportedFirstFrame = true
+        firstFrameSeen.current?.()
+      }
       setFb((cur) => (sameSize(cur, size) ? cur : size))
       if (resize === null) return
       if (resize.resizing) hold()

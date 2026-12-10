@@ -14,6 +14,7 @@ import {
 import * as machineinfo from "@winvm/core/machineinfo"
 import * as machinenote from "@winvm/core/machinenote"
 import * as mcpcmds from "@winvm/core/mcpcmds"
+import * as mediacmds from "@winvm/core/mediacmds"
 import * as ocr from "@winvm/core/ocr"
 import * as opclient from "@winvm/core/opclient"
 import {
@@ -141,6 +142,9 @@ switch (sub ?? "") {
     break
   case "build":
     exitCode = await commands.build(args)
+    break
+  case "media":
+    exitCode = mediacmds.run(args)
     break
   case "start":
     exitCode = await viaService("start", () => commands.start(args))

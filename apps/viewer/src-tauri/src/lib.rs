@@ -5,12 +5,14 @@ mod checkpoints;
 mod close;
 mod dragout;
 mod events;
+mod fixture;
 mod keytap;
 mod liveresize;
 mod sidecar;
 pub mod terminate;
 mod usage;
 mod windows;
+mod windows_media;
 
 use serde::{Deserialize, Serialize};
 use sidecar::{Finished, Output, SidecarFailure};
@@ -110,7 +112,33 @@ fn follows_one_op(args: &[String]) -> bool {
 
 #[cfg(test)]
 mod command_allowlist_tests {
-    use super::{events, permitted, sidecar, VERBS};
+    use super::{events, is_stateful_main_menu_item, logs_folder, permitted, sidecar, VERBS};
+    use std::path::Path;
+
+    #[test]
+    fn native_menu_state_reaches_machine_and_window_actions() {
+        for id in [
+            "vm-start",
+            "view-details",
+            "new-tab",
+            "checkpoints",
+            "rename-window",
+            "capture-keyboard",
+            "settings",
+        ] {
+            assert!(is_stateful_main_menu_item(id), "missing {id}");
+        }
+        assert!(!is_stateful_main_menu_item("check-updates"));
+    }
+
+    #[test]
+    fn opens_the_general_logs_folder_from_the_core_owned_setup_log_path() {
+        assert_eq!(
+            logs_folder(Path::new("/state/logs/windows-setup.log")),
+            Ok(Path::new("/state/logs"))
+        );
+        assert!(logs_folder(Path::new("logs/windows-setup.log")).is_err());
+    }
 
     #[test]
     fn permits_every_close_policy_command_without_timing_out_vm_mutations() {
@@ -529,11 +557,9 @@ fn cli_link(home: &Path) -> std::path::PathBuf {
     home.join(".local").join("bin").join("winvm")
 }
 
-#[tauri::command]
-fn open_folder(path: &str) -> Result<(), String> {
-    let dir = Path::new(path);
+fn open_folder_path(dir: &Path) -> Result<(), String> {
     if !dir.is_absolute() || !dir.is_dir() {
-        return Err(format!("not a folder: {path}"));
+        return Err(format!("not a folder: {}", dir.display()));
     }
     std::process::Command::new("/usr/bin/open")
         .arg("--")
@@ -541,6 +567,11 @@ fn open_folder(path: &str) -> Result<(), String> {
         .status()
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+fn open_folder(path: &str) -> Result<(), String> {
+    open_folder_path(Path::new(path))
 }
 
 #[tauri::command]
@@ -635,6 +666,36 @@ fn check_for_update(app: tauri::AppHandle, asked: bool) {
     });
 }
 
+fn logs_folder(setup_log: &Path) -> Result<&Path, String> {
+    if !setup_log.is_absolute() {
+        return Err("winvm returned a relative setup log path".into());
+    }
+    setup_log
+        .parent()
+        .ok_or_else(|| "the setup log has no parent folder".into())
+}
+
+async fn open_logs_in_finder(app: tauri::AppHandle) -> Result<(), String> {
+    let setup_log = windows_media::windows_setup_log(app.clone())
+        .await
+        .map_err(|error| error.message.clone())?;
+    let folder = logs_folder(&setup_log)?;
+    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    open_folder_path(folder)
+}
+
+fn request_open_logs(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        if let Err(message) = tauri::async_runtime::block_on(open_logs_in_finder(app.clone())) {
+            app.dialog()
+                .message(format!("The logs folder couldn't be opened: {message}"))
+                .title("Open Logs Failed")
+                .kind(MessageDialogKind::Error)
+                .blocking_show();
+        }
+    });
+}
+
 const MACHINE_ACTIONS: &[(&str, &str)] = &[
     ("vm-choose", "Choose Machine…"),
     ("vm-new", "New Machine…"),
@@ -662,6 +723,7 @@ const VIEW_ACTIONS: &[(&str, &str)] = &[
 
 const SCREEN_SIZE_MENU: &str = "view-screen-size";
 const SCREEN_SIZE_PREFIX: &str = "view-screen-size-";
+const OPEN_LOGS_ID: &str = "open-logs";
 
 #[derive(Deserialize)]
 struct ScreenPreset {
@@ -783,6 +845,26 @@ fn set_display_size(
         .map_err(|e| e.to_string())
 }
 
+fn is_stateful_main_menu_item(id: &str) -> bool {
+    MACHINE_ACTIONS
+        .iter()
+        .chain(VIEW_ACTIONS)
+        .any(|(key, _)| *key == id)
+        || matches!(
+            id,
+            "settings"
+                | "new-tab"
+                | "checkpoints"
+                | "rename-window"
+                | SCREEN_SIZE_MENU
+                | "capture-keyboard"
+                | "release-keyboard"
+                | "allow-system-keys"
+                | "send-windows-key"
+                | "send-ctrl-alt-delete"
+        )
+}
+
 #[tauri::command]
 #[expect(
     clippy::needless_pass_by_value,
@@ -794,21 +876,7 @@ fn set_main_menu_state(
 ) -> tauri::Result<()> {
     if let Some(menu) = app.menu() {
         for (id, on) in enabled {
-            let known = MACHINE_ACTIONS
-                .iter()
-                .chain(VIEW_ACTIONS)
-                .any(|(key, _)| *key == id)
-                || matches!(
-                    id.as_str(),
-                    "settings"
-                        | SCREEN_SIZE_MENU
-                        | "capture-keyboard"
-                        | "release-keyboard"
-                        | "allow-system-keys"
-                        | "send-windows-key"
-                        | "send-ctrl-alt-delete"
-                );
-            if known {
+            if is_stateful_main_menu_item(&id) {
                 if let Some(item) = menu.get(&id).and_then(|i| i.as_menuitem().cloned()) {
                     item.set_enabled(on)?;
                 }
@@ -870,20 +938,84 @@ fn input_menu(app: &tauri::AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     )
 }
 
-fn insert_action_menus(app: &tauri::AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
-    for (title, actions) in [("Machine", MACHINE_ACTIONS), ("View", VIEW_ACTIONS)] {
-        let submenu = Submenu::new(app, title, true)?;
-        for (id, label) in actions {
-            if matches!(*id, "vm-start" | "vm-save" | "vm-kill") {
-                submenu.append(&PredefinedMenuItem::separator(app)?)?;
-            }
-            submenu.append(&MenuItem::with_id(app, *id, *label, false, None::<&str>)?)?;
-            if *id == "view-actual-size" {
-                submenu.append(&screen_size_menu(app)?)?;
-            }
+fn append_actions(
+    app: &tauri::AppHandle,
+    submenu: &Submenu<tauri::Wry>,
+    actions: &[(&str, &str)],
+) -> tauri::Result<()> {
+    for (id, label) in actions {
+        if matches!(*id, "vm-start" | "vm-save" | "vm-kill") {
+            submenu.append(&PredefinedMenuItem::separator(app)?)?;
         }
-        menu.insert(&submenu, menu.items()?.len().saturating_sub(2))?;
+        submenu.append(&MenuItem::with_id(app, *id, *label, false, None::<&str>)?)?;
+        if *id == "view-actual-size" {
+            submenu.append(&screen_size_menu(app)?)?;
+        }
     }
+    Ok(())
+}
+
+fn configure_action_menus(app: &tauri::AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+    let machine = Submenu::new(app, "Machine", true)?;
+    append_actions(app, &machine, MACHINE_ACTIONS)?;
+    menu.insert(&machine, menu.items()?.len().saturating_sub(2))?;
+
+    if let Some(view) = menu
+        .items()?
+        .into_iter()
+        .filter_map(|item| item.as_submenu().cloned())
+        .find(|submenu| submenu.text().is_ok_and(|text| text == "View"))
+    {
+        for item in view.items()? {
+            view.remove(&item)?;
+        }
+        append_actions(app, &view, VIEW_ACTIONS)?;
+        view.append_items(&[
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ])?;
+    }
+    Ok(())
+}
+
+fn configure_app_menu(app: &tauri::AppHandle, app_menu: &Submenu<tauri::Wry>) -> tauri::Result<()> {
+    about::replace_menu_item(app, app_menu)?;
+    if let Some(quit) = app_menu.items()?.last().filter(|item| {
+        item.as_predefined_menuitem()
+            .is_some_and(|item| item.text().is_ok_and(|text| text.starts_with("Quit")))
+    }) {
+        app_menu.remove(quit)?;
+        let name = app.package_info().name.clone();
+        app_menu.append(&MenuItem::with_id(
+            app,
+            close::QUIT_ID,
+            format!("Quit {name}"),
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?)?;
+    }
+    let updates = MenuItem::with_id(
+        app,
+        "check-updates",
+        "Check for Updates…",
+        true,
+        None::<&str>,
+    )?;
+    let install = MenuItem::with_id(
+        app,
+        "install-cli",
+        "Install Command Line Tool…",
+        true,
+        None::<&str>,
+    )?;
+    let open_logs =
+        MenuItem::with_id(app, OPEN_LOGS_ID, "Open Logs in Finder", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
+    app_menu.insert(&install, 1)?;
+    app_menu.insert(&updates, 1)?;
+    app_menu.insert(&settings, 4)?;
+    app_menu.insert(&open_logs, 5)?;
+    app_menu.insert(&PredefinedMenuItem::separator(app)?, 6)?;
     Ok(())
 }
 
@@ -931,20 +1063,6 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         }
         window.append_items(&[&PredefinedMenuItem::separator(app)?, &rename])?;
     }
-    let updates = MenuItem::with_id(
-        app,
-        "check-updates",
-        "Check for Updates…",
-        true,
-        None::<&str>,
-    )?;
-    let install = MenuItem::with_id(
-        app,
-        "install-cli",
-        "Install Command Line Tool…",
-        true,
-        None::<&str>,
-    )?;
     let reference = MenuItem::with_id(
         app,
         "reference",
@@ -952,33 +1070,16 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         Some("CmdOrCtrl+Shift+/"),
     )?;
-    insert_action_menus(app, &menu)?;
+    configure_action_menus(app, &menu)?;
     let input = input_menu(app)?;
     let input_index = menu.items()?.len().saturating_sub(2);
     menu.insert(&input, input_index)?;
-    if let Some(app_menu) = menu.items()?.first().and_then(|i| i.as_submenu().cloned()) {
-        about::replace_menu_item(app, &app_menu)?;
-        let items = app_menu.items()?;
-        let predefined_quit = items.last().filter(|i| {
-            i.as_predefined_menuitem()
-                .is_some_and(|q| q.text().is_ok_and(|t| t.starts_with("Quit")))
-        });
-        if let Some(quit) = predefined_quit {
-            app_menu.remove(quit)?;
-            let name = app.package_info().name.clone();
-            app_menu.append(&MenuItem::with_id(
-                app,
-                close::QUIT_ID,
-                format!("Quit {name}"),
-                true,
-                Some("CmdOrCtrl+Q"),
-            )?)?;
-        }
-        app_menu.insert(&install, 1)?;
-        app_menu.insert(&updates, 1)?;
-        let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
-        app_menu.insert(&settings, 4)?;
-        app_menu.insert(&PredefinedMenuItem::separator(app)?, 5)?;
+    if let Some(app_menu) = menu
+        .items()?
+        .first()
+        .and_then(|item| item.as_submenu().cloned())
+    {
+        configure_app_menu(app, &app_menu)?;
     }
     if let Some(help) = menu
         .get(HELP_SUBMENU_ID)
@@ -1038,6 +1139,8 @@ fn handle_menu(app: &tauri::AppHandle, event: &tauri::menu::MenuEvent) {
             }
             _ => {}
         }
+    } else if id == OPEN_LOGS_ID {
+        request_open_logs(app.clone());
     } else if id == "rename-window" {
         match focused_window(app) {
             Some(w) if w.label() == TERMINAL => {
@@ -1095,6 +1198,10 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     clippy::missing_panics_doc,
     reason = "run is the binary's entry point rather than an API, and its only panic is a startup failure the app cannot continue past"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "run declares the app's complete lifecycle in one auditable builder chain"
+)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -1122,20 +1229,26 @@ pub fn run() {
                 terminate::install(move |quit| close::should_terminate(&handle, quit)),
                 terminate::Fatality::of_this_build(),
             )?;
+            fixture::apply_main(app);
             if let Some(main) = app.get_webview_window("main") {
                 liveresize::watch(&main);
             }
             keytap::watch(app.handle());
-            match app.path().app_data_dir() {
-                Ok(dir) => app
-                    .state::<close::CloseCoordinator>()
-                    .open_journal(dir.join(close::JOURNAL)),
-                Err(e) => close::note(&format!(
-                    "winvm: no folder for the close's notes, so a close cut short is not reported later: {e}"
-                )),
+            if let Some(dir) = fixture::app_data_dir() {
+                app.state::<close::CloseCoordinator>()
+                    .open_journal(dir.join(close::JOURNAL));
+            } else {
+                match app.path().app_data_dir() {
+                    Ok(dir) => app
+                        .state::<close::CloseCoordinator>()
+                        .open_journal(dir.join(close::JOURNAL)),
+                    Err(e) => close::note(&format!(
+                        "winvm: no folder for the close's notes, so a close cut short is not reported later: {e}"
+                    )),
+                }
             }
             events::start(app.handle());
-            if !cfg!(debug_assertions) {
+            if !cfg!(debug_assertions) && fixture::label().is_none() {
                 check_for_update(app.handle().clone(), false);
             }
             Ok(())
@@ -1179,7 +1292,13 @@ pub fn run() {
             set_display_size,
             set_main_menu_state,
             set_checkpoint_presentation,
-            events::events_state
+            events::events_state,
+            fixture::fixture_label,
+            windows_media::windows_image_build,
+            windows_media::windows_iso_folder,
+            windows_media::windows_media_download,
+            windows_media::windows_media_state,
+            windows_media::windows_setup_log
         ])
         .build(tauri::generate_context!())
         .expect("winvm could not start")

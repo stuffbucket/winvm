@@ -208,11 +208,21 @@ export function useWinvm(): Winvm {
   }, [])
 
   const showList = useCallback(
-    (list: readonly Status[]): void => {
-      setNames(list.map((s) => s.name))
-      setTitles(Object.fromEntries(list.map((s) => [s.name, s.title])))
-      setPhases(Object.fromEntries(list.map((s) => [s.name, phase(s)])))
-      repairDue(list)
+    (list: readonly Status[]): readonly Status[] => {
+      const visible = list.filter((status) => status.transient !== "build")
+      setNames(visible.map((status) => status.name))
+      setTitles(
+        Object.fromEntries(
+          visible.map((status) => [status.name, status.title]),
+        ),
+      )
+      setPhases(
+        Object.fromEntries(
+          visible.map((status) => [status.name, phase(status)]),
+        ),
+      )
+      repairDue(visible)
+      return visible
     },
     [repairDue],
   )
@@ -226,8 +236,8 @@ export function useWinvm(): Winvm {
       )
       return null
     }
-    showList(list)
-    return list[0]?.name ?? "default"
+    const visible = showList(list)
+    return visible[0]?.name ?? "default"
   }, [showList])
 
   const loadStatus = useCallback(

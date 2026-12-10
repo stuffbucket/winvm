@@ -161,6 +161,7 @@ export interface InstanceMeta {
   readonly image: string
   readonly vnc: number
   readonly created: string
+  readonly kind?: "build"
 }
 
 export interface ImageMeta {

@@ -66,6 +66,7 @@ import {
   ISO_SOURCE,
   makeResultVolume,
   readResult,
+  rememberWindowsIso,
   resolveWindowsIso,
 } from "./media"
 import * as monitor from "./monitor"
@@ -413,13 +414,11 @@ export async function build(args: Args): Promise<number> {
     return 1
   }
   if (!checkIsoIsArm64(iso)) return 1
-  console.log("checksumming the ISO (it is read, never changed)")
+  console.log("checking the Windows installer")
   const isoSha256 = sha256Of(iso)
-  if (resolve(iso) !== resolve(media.iso())) {
-    rmSync(media.iso(), { force: true })
-    run("ln", ["-s", iso, media.iso()])
-  }
+  rememberWindowsIso(iso)
 
+  console.log("preparing Windows drivers and tools")
   download(TOOLS_URL, media.tools(), TOOLS_SHA256)
   download(PWSH_URL, media.pwsh(), PWSH_SHA256)
   let shareMedia: string | undefined
@@ -434,6 +433,7 @@ export async function build(args: Args): Promise<number> {
   }
   buildSeed(args.flags.get("payload"), args.flags.get("bun"), shareMedia)
 
+  console.log("creating the Windows disk")
   clearScratch(scratch, p)
   mkdirSync(p.tpmDir, { recursive: true })
   run(runtimeBin("qemu-img"), ["create", "-f", "qcow2", p.overlay, "64G"])
@@ -444,6 +444,7 @@ export async function build(args: Args): Promise<number> {
     image,
     vnc: allocateVnc(),
     created: new Date().toISOString(),
+    kind: "build",
   }
   writeFileSync(p.meta, `${JSON.stringify(meta, null, 2)}\n`)
 
@@ -536,6 +537,7 @@ export async function build(args: Args): Promise<number> {
       "the guest agent never came up, so provisioning did not get far enough to install it",
     )
   }
+  console.log("Windows is installed; finishing setup")
 
   const ps = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
   const ask = async (command: string): Promise<string | null> => {

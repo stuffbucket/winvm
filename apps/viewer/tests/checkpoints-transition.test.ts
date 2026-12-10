@@ -68,9 +68,9 @@ describe("entering and leaving Checkpoints", () => {
     expect(NATIVE).toMatch(/window\s*\.set_simple_fullscreen\(true\)/)
     expect(NATIVE).toMatch(/window\s*\.set_simple_fullscreen\(false\)/)
     expect(NATIVE).toContain("!window.is_fullscreen()")
-    expect(APP).toContain("ready={guestReady && !checkpoints}")
-    expect(APP).toContain(
-      "forwardInput={input.forward && !settingsOpen && !checkpoints}",
+    expect(APP).toContain("ready={guestReady && !checkpoints && !setupMode}")
+    expect(APP).toMatch(
+      /forwardInput=\{\s*input\.forward &&\s*!settingsOpen &&\s*!checkpoints &&\s*!setupMode\s*\}/,
     )
   })
 

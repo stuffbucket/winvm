@@ -44,4 +44,21 @@ describe("native text encoding", () => {
     )
     expect(source).not.toMatch(/app_menu\.insert_items/)
   })
+
+  test("the application menu opens the core-owned general logs folder", () => {
+    expect(source).toContain('"Open Logs in Finder"')
+    expect(source).toContain("windows_media::windows_setup_log(app.clone())")
+    expect(source).toMatch(
+      /app_menu\.insert\(&settings, 4\)\?;\s*app_menu\.insert\(&open_logs, 5\)\?;\s*app_menu\.insert\(&PredefinedMenuItem::separator\(app\)\?, 6\)\?;/,
+    )
+  })
+
+  test("customizes the standard View menu instead of adding a second one", () => {
+    expect(source).toContain("let menu = Menu::default(app)?")
+    expect(source).toMatch(
+      /\.find\(\|submenu\| submenu\.text\(\)\.is_ok_and\(\|text\| text == "View"\)\)/,
+    )
+    expect(source).not.toMatch(/Submenu::new\(app,\s*"View"/)
+    expect(source).toContain("PredefinedMenuItem::fullscreen(app, None)?")
+  })
 })

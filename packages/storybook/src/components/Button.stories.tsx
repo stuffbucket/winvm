@@ -25,7 +25,7 @@ export const AllVariants: Story = {
   render: () => (
     <div className="sb-stack">
       {(["md", "sm"] as const).map((size) => (
-        <div key={size}>
+        <div key={size} className="sb-stack">
           <p className="sb-label">{size === "md" ? "Regular" : "Small"}</p>
           <div className="sb-row">
             {VARIANTS.map((variant) => (
@@ -33,9 +33,13 @@ export const AllVariants: Story = {
                 {variant === "destructive" ? "Delete Machine" : "Start Windows"}
               </Button>
             ))}
-            <Button variant="primary" size={size} disabled>
-              Disabled
-            </Button>
+          </div>
+          <div className="sb-row">
+            {VARIANTS.map((variant) => (
+              <Button key={variant} variant={variant} size={size} disabled>
+                Disabled {variant}
+              </Button>
+            ))}
           </div>
         </div>
       ))}
