@@ -1,27 +1,32 @@
 # Setting up
 
-## The Windows ISO
+## Getting Windows
+
+On first run, choose **Get Windows from Microsoft**. winvm asks Microsoft for
+the Windows 11 ARM64 installer in English (United States), downloads and checks
+it, then shows the installation steps while it prepares Windows and starts the
+first machine. The file does not pass through Downloads.
 
 Use the **Windows 11 ARM64** multi-edition ISO in English (United States).
-Download it from
-<https://www.microsoft.com/en-us/software-download/windows11arm64>. No
-sign-in is needed, and the download link expires after 24 hours. winvm was
-developed against 25H2 (`Win11_25H2_English_Arm64_v2.iso`). An x64 ISO is
-rejected.
+No sign-in is needed, and Microsoft's generated link expires after 24 hours.
+winvm was developed against 25H2 (`Win11_25H2_English_Arm64_v2.iso`). An x64
+ISO is rejected.
 
 `build` installs Windows 11 Pro with Microsoft's generic key, so Windows stays
 unactivated.
 
-Tell `build` where the ISO is in one of these ways:
+If you already have the installer, choose **Use a copy you already have**.
+winvm shows the selected filename and asks before installing. It uses
+that file in place and does not copy, move, or delete it. The command-line
+versions of that advanced path are:
 
 1. `winvm build --iso <path>`
 2. `export WINVM_ISO=<path>`
 3. Put it in `~/vm/` or `~/isos/` (or one folder below) with `arm64` in its
-   name. `build` uses it if it's the only match.
+   name. `build` uses it if it is the only match.
 
-Don't keep it in `~/Downloads` or `~/Desktop`. macOS asks for permission
-before a program reads those folders. winvm links to the ISO and never copies
-it; later builds reuse the link.
+Avoid keeping a use-in-place ISO in `~/Downloads` or `~/Desktop`. macOS may ask
+for permission before a program reads those folders.
 
 ## Building an image
 

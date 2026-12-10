@@ -33,7 +33,16 @@ const sizes = (
 const factors = (
   flagValue("--dsf")?.split(",") ?? (quick ? ["1", "2"] : ["1", "1.5", "2"])
 ).map(Number)
-const SCREENS = ["overview-stowed", "overview-stopped", "checkpoints", "menu"]
+const SCREENS = [
+  "overview-stowed",
+  "overview-stopped",
+  "first-run",
+  "first-run-downloading",
+  "first-run-selected",
+  "first-run-building",
+  "checkpoints",
+  "menu",
+]
 const screens = flagValue("--screens")?.split(",") ?? SCREENS
 
 const dir = process.env.PLAYWRIGHT_DIR
@@ -114,13 +123,13 @@ const rect = (page, selector) =>
     }
   }, selector)
 
-async function checkOverview(page, label, size, { notes }) {
+async function checkOverview(page, label, size, { notes, media = false }) {
   const toolbar = await rect(page, ".toolbar")
   const title = await rect(page, ".overview__title")
   const column = await rect(page, ".overview__content")
   const shown = (r) => (r !== null && r.width > 0 ? r : null)
   const list = shown(await rect(page, ".abilities__list"))
-  const start = await rect(page, ".overview .btn--primary")
+  const start = media ? null : await rect(page, ".overview .btn--primary")
   const note = notes ? await rect(page, ".notes") : null
   const facts = await rect(page, ".facts")
   const sideways = await page.evaluate(
@@ -130,6 +139,11 @@ async function checkOverview(page, label, size, { notes }) {
         document.querySelector(".overview").clientWidth + 0.5,
   )
   check(!sideways, `${label}: the page scrolls sideways`)
+  const setupToolbar = await page.locator(".toolbar--setup").count()
+  check(
+    setupToolbar === (media ? 1 : 0),
+    `${label}: ${media ? "setup" : "machine"} toolbar mode is not active`,
+  )
   if (size.width >= MAIN_MIN_WIDTH) {
     const bar = await page.evaluate(() => ({
       over:
@@ -140,10 +154,11 @@ async function checkOverview(page, label, size, { notes }) {
           .width ?? 0,
     }))
     check(!bar.over, `${label}: the toolbar overflows`)
-    check(
-      bar.picker >= 100,
-      `${label}: the machine's name has no room in the toolbar (${bar.picker.toFixed(0)} px)`,
-    )
+    if (!media)
+      check(
+        bar.picker >= 100,
+        `${label}: the machine's name has no room in the toolbar (${bar.picker.toFixed(0)} px)`,
+      )
   }
   if (title === null || column === null || toolbar === null)
     return check(false, `${label}: no heading, column or toolbar`)
@@ -197,6 +212,67 @@ async function checkOverview(page, label, size, { notes }) {
   }
 }
 
+async function checkMedia(page, label, screen) {
+  const chrome = await page.evaluate(() => ({
+    setup: document
+      .querySelector(".toolbar")
+      ?.classList.contains("toolbar--setup"),
+    picker: document.querySelector(".machine-picker") !== null,
+    buttons: document.querySelectorAll(".toolbar button").length,
+    menu: window.__menuEnabled,
+  }))
+  check(chrome.setup === true, `${label}: setup does not own the toolbar`)
+  check(!chrome.picker, `${label}: setup shows the machine picker`)
+  check(chrome.buttons === 0, `${label}: setup shows machine toolbar actions`)
+  check(chrome.menu?.settings === true, `${label}: setup disables Settings`)
+  for (const [id, enabled] of Object.entries(chrome.menu ?? {}))
+    if (id !== "settings")
+      check(!enabled, `${label}: setup leaves native ${id} enabled`)
+
+  if (screen === "first-run") {
+    const spacing = await page.evaluate(() =>
+      [...document.querySelectorAll(".media-choice")].map((choice) => {
+        const copy = choice.querySelector("p")?.getBoundingClientRect()
+        const action = choice.querySelector("button")?.getBoundingClientRect()
+        return copy === undefined || action === undefined
+          ? null
+          : action.top - copy.bottom
+      }),
+    )
+    check(
+      spacing.every((gap) => gap !== null && gap >= 12),
+      `${label}: a choice button crowds its explanation (${spacing.join(", ")})`,
+    )
+  }
+  if (screen === "first-run-downloading") {
+    const progress = await rect(page, ".media-download-progress")
+    const buttons = await page.locator(".media-setup button").count()
+    check(progress !== null, `${label}: no visible download progress`)
+    check(buttons === 0, `${label}: download leaves competing actions`)
+  }
+  if (screen === "first-run-selected") {
+    const selection = await rect(page, ".media-selection")
+    const actions = await rect(page, ".media-ready__actions")
+    check(
+      selection !== null &&
+        actions !== null &&
+        Math.abs(selection.x - actions.x) < 1.5,
+      `${label}: the selected file and next action do not share a left edge`,
+    )
+  }
+  if (screen === "first-run-building") {
+    const current = await rect(page, '.media-steps [aria-current="step"]')
+    const activity = await rect(page, ".media-activity")
+    const buttons = await page.locator(".media-setup button").count()
+    check(current !== null, `${label}: no current installation step`)
+    check(activity !== null, `${label}: no visible installation activity`)
+    check(
+      buttons === 0,
+      `${label}: ${String(buttons)} competing actions remain`,
+    )
+  }
+}
+
 const shots = []
 for (const scheme of ["dark", "light"]) {
   for (const factor of factors) {
@@ -215,6 +291,25 @@ for (const scheme of ["dark", "light"]) {
           await page.waitForSelector(".overview__title")
           await wait(500)
           await checkOverview(page, label, size, { notes: false })
+        } else if (screen.startsWith("first-run")) {
+          const query =
+            screen === "first-run"
+              ? "firstRun=1"
+              : screen === "first-run-downloading"
+                ? "firstRun=1&downloadHold=1"
+                : "firstRun=1&media=ready&buildStage=installing"
+          page = await open(scheme, size, factor, query)
+          await page.waitForSelector(".media-setup")
+          if (screen === "first-run-downloading") {
+            await page.getByText("Get Windows 11").click()
+            await page.waitForSelector(".media-download-progress")
+          } else if (screen === "first-run-building") {
+            await page.getByText("Install and start Windows").click()
+            await page.waitForSelector(".media-steps")
+          }
+          await wait(500)
+          await checkOverview(page, label, size, { notes: false, media: true })
+          await checkMedia(page, label, screen)
         } else if (screen === "checkpoints") {
           page = await open(scheme, size, factor, "")
           await page.waitForSelector(".display")

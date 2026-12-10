@@ -1,5 +1,13 @@
 import { MS_PER_SECOND } from "./constants"
 import {
+  parseWindowsBuildProgress,
+  parseWindowsDownloadProgress,
+  parseWindowsMediaState,
+  type WindowsBuildProgress,
+  type WindowsDownloadProgress,
+  type WindowsMediaState,
+} from "./features/media/state"
+import {
   connectArgs,
   type Endpoint,
   failureText,
@@ -172,10 +180,16 @@ interface NativeMenu {
   popup(): Promise<void>
 }
 
+interface NativeChannel<T> {
+  readonly __message?: T
+}
+
 interface TauriGlobal {
   readonly core: {
     invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
-    readonly Channel?: new (onmessage: (message: never) => void) => object
+    readonly Channel?: new <T>(
+      onmessage: (message: T) => void,
+    ) => NativeChannel<T>
   }
   readonly window: {
     getCurrentWindow(): {
@@ -261,6 +275,54 @@ export const installedCli = (): Promise<string | null> =>
 export const openLink = (url: string): Promise<void> =>
   tauri().core.invoke<void>("open_link", { url })
 
+export const fixtureLabel = (): Promise<string | null> =>
+  tauri().core.invoke<string | null>("fixture_label")
+
+export async function downloadWindowsMedia(
+  onProgress: (progress: WindowsDownloadProgress) => void,
+): Promise<string> {
+  const core = tauri().core
+  const Channel = core.Channel
+  if (Channel === undefined)
+    throw new Error(
+      "this version of the app cannot report Windows download progress",
+    )
+  const progress = new Channel<unknown>((value) => {
+    const parsed = parseWindowsDownloadProgress(value)
+    if (parsed !== null) onProgress(parsed)
+  })
+  try {
+    return await core.invoke<string>("windows_media_download", { progress })
+  } catch (raw) {
+    throw new SidecarError(normalizeSidecarFailure(raw, "media download"))
+  }
+}
+
+export async function buildWindowsImage(
+  iso: string,
+  onProgress: (progress: WindowsBuildProgress) => void,
+): Promise<Output> {
+  const Channel = tauri().core.Channel
+  if (Channel === undefined)
+    throw new Error(
+      "this version of the app cannot report Windows setup progress",
+    )
+  const progress = new Channel<unknown>((value) => {
+    const parsed = parseWindowsBuildProgress(value)
+    if (parsed !== null) onProgress(parsed)
+  })
+  return sidecar("windows_image_build", { iso, progress }, "build")
+}
+
+export async function windowsMediaState(): Promise<WindowsMediaState> {
+  const state = parseWindowsMediaState(
+    await tauri().core.invoke<unknown>("windows_media_state"),
+  )
+  if (state === null)
+    throw new Error("winvm returned invalid Windows media state")
+  return state
+}
+
 export const setMainMenuState = (
   enabled: Record<string, boolean>,
 ): Promise<void> =>
@@ -296,6 +358,23 @@ export async function pickFiles(title: string): Promise<string[]> {
   )
   if (got === null) return []
   return Array.isArray(got) ? got : [got]
+}
+
+export async function pickWindowsIso(title: string): Promise<string | null> {
+  const defaultPath = await tauri().core.invoke<string>("windows_iso_folder")
+  const got = await tauri().core.invoke<string[] | string | null>(
+    "plugin:dialog|open",
+    {
+      options: {
+        multiple: false,
+        directory: false,
+        title,
+        defaultPath,
+        filters: [{ name: "Windows ISO", extensions: ["iso"] }],
+      },
+    },
+  )
+  return Array.isArray(got) ? (got[0] ?? null) : got
 }
 
 export async function pickFolder(

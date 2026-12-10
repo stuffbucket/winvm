@@ -20,7 +20,12 @@ class FakeRFB extends EventTarget {
   _mouseButtonMask = 0
   _mouseMoveTimer: ReturnType<typeof setTimeout> | null = null
   _handleMouseButton(): void {}
-  _sock = {}
+  _sock = {
+    sQpush8: (): void => undefined,
+    sQpush16: (): void => undefined,
+    sQpush32: (): void => undefined,
+    flush: (): void => undefined,
+  }
   _keyboard = { _allKeysUp: (): void => undefined }
   _display = {
     _renderQ: [] as unknown[],
@@ -73,6 +78,7 @@ interface Shown {
   readonly password?: string | null
   readonly resizable?: boolean
   readonly frozen?: boolean
+  onFirstFrame?: () => void
 }
 
 const screen = ({
@@ -80,6 +86,7 @@ const screen = ({
   password = "pw",
   resizable = false,
   frozen = false,
+  onFirstFrame,
 }: Shown = {}): JSX.Element => (
   <Screen
     connection={{ display: 9, vncPort: 5909, websocketPort, password }}
@@ -88,11 +95,14 @@ const screen = ({
     resizable={resizable}
     frozen={frozen}
     forwardInput={!frozen}
+    {...(onFirstFrame === undefined ? {} : { onFirstFrame })}
   />
 )
 
 describe("the screen's first picture", () => {
-  const mounted = (): {
+  const mounted = (
+    shown: Shown = {},
+  ): {
     r: Root
     canvas: () => Element | null
   } => {
@@ -101,16 +111,17 @@ describe("the screen's first picture", () => {
     const r = createRoot(host)
     root = r
     act(() => {
-      r.render(screen())
+      r.render(screen(shown))
     })
     return { r, canvas: () => host.querySelector(".screen__canvas") }
   }
   const unpainted = (el: Element | null): boolean =>
     el?.classList.contains("screen__canvas--unpainted") ?? false
 
-  it("stays hidden after connecting until the first frame is stable, and again for a new connection", () => {
+  it("reveals and reports only a stable first frame, and hides again for a new connection", () => {
     jest.useFakeTimers()
-    const { r, canvas } = mounted()
+    const onFirstFrame = jest.fn()
+    const { r, canvas } = mounted({ onFirstFrame })
     const conn = FakeRFB.made[0]
     act(() => {
       conn?.dispatchEvent(new Event("connect"))
@@ -125,20 +136,28 @@ describe("the screen's first picture", () => {
       jest.advanceTimersByTime(149)
     })
     expect(unpainted(canvas())).toBe(true)
+    expect(onFirstFrame).not.toHaveBeenCalled()
     act(() => {
       jest.advanceTimersByTime(1)
     })
     expect(unpainted(canvas())).toBe(false)
+    expect(onFirstFrame).toHaveBeenCalledTimes(1)
+    act(() => {
+      conn?._display.flip()
+      jest.advanceTimersByTime(150)
+    })
+    expect(onFirstFrame).toHaveBeenCalledTimes(1)
 
     act(() => {
-      r.render(screen({ websocketPort: 5701 }))
+      r.render(screen({ websocketPort: 5701, onFirstFrame }))
     })
     expect(unpainted(canvas())).toBe(true)
   })
 
-  it("shows the screen a second after connecting even when no frame arrives", () => {
+  it("shows the screen a second after connecting without claiming a frame arrived", () => {
     jest.useFakeTimers()
-    const { canvas } = mounted()
+    const onFirstFrame = jest.fn()
+    const { canvas } = mounted({ onFirstFrame })
     act(() => {
       FakeRFB.made[0]?.dispatchEvent(new Event("connect"))
     })
@@ -150,6 +169,7 @@ describe("the screen's first picture", () => {
       jest.advanceTimersByTime(1)
     })
     expect(unpainted(canvas())).toBe(false)
+    expect(onFirstFrame).not.toHaveBeenCalled()
   })
 })
 

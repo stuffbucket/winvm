@@ -8,6 +8,7 @@ const LINKS: &[&str] = &[
     "https://stuffbucket.github.io/winvm/",
     "https://github.com/stuffbucket/winvm",
     "https://github.com/stuffbucket",
+    "https://www.microsoft.com/en-us/software-download/windows11arm64",
 ];
 
 pub fn replace_menu_item(

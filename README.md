@@ -13,7 +13,7 @@ copies of it, run commands in them, and save and restore them in seconds.
 
 - macOS 15 or later on Apple Silicon. Intel Macs are not supported.
 - About 15 GB of disk for the Windows image, plus more for each instance.
-- A Windows 11 ARM64 ISO. See [Setting up](docs/setup.md#the-windows-iso).
+- A Windows 11 ARM64 ISO. See [Setting up](docs/setup.md#getting-windows).
 
 ## Install
 
@@ -39,18 +39,23 @@ Inside the repository, mise puts `winvm` on `PATH`. Elsewhere, run
 
 ## First run
 
+Open the app and choose **Get Windows from Microsoft**. winvm asks Microsoft
+for the Windows 11 ARM64 installer in English (United States), downloads and
+checks it, shows what it is doing while it installs Windows, and starts the
+first machine. The installation usually takes about 20 minutes.
+
+If you already have the Windows installer, choose **Use a copy you already
+have** instead. The command-line equivalent is:
+
 ```sh
-winvm build --iso ~/vm/Win11_25H2_English_Arm64.iso   # once, about 20 minutes
-winvm start                                           # about 35 seconds to the desktop
-winvm open                                            # see the screen
+winvm build --iso ~/vm/Win11_25H2_English_Arm64.iso
+winvm start
+winvm open
 ```
 
-`build` installs Windows unattended into a base image. Every instance is a
-copy-on-write overlay on that image. The guest runs as the built-in
-Administrator with UAC off, so use it only for testing.
-
-In the app, the Start button does the same as `winvm start`. The image has to
-be built from the command line first.
+Every instance is a copy-on-write overlay on the resulting base image. The
+guest runs as the built-in Administrator with UAC off, so use it only for
+testing.
 
 ## Common commands
 

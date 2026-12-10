@@ -7,7 +7,12 @@ export function orderCloseQueue(
   resolved: ReadonlySet<string>,
 ): string[] {
   const names = statuses
-    .filter((s) => isLivePhase(phase(s)) && !resolved.has(s.name))
+    .filter(
+      (s) =>
+        s.transient !== "build" &&
+        isLivePhase(phase(s)) &&
+        !resolved.has(s.name),
+    )
     .map((s) => s.name)
   return selected !== null && names.includes(selected)
     ? [selected, ...names.filter((n) => n !== selected)]

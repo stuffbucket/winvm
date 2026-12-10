@@ -12,6 +12,7 @@ import type { InputRule } from "../screen/input"
 export type PanelId = "files" | "share"
 
 interface ToolbarProps {
+  readonly mode: "machine" | "setup"
   readonly picker: MachinePickerProps
   readonly phase: Phase | null
   readonly activity: string | null
@@ -235,6 +236,13 @@ export const capturedLabel = (systemKeys: SystemKeys | null): string =>
     : "input.captured"
 
 export function Toolbar(p: ToolbarProps): JSX.Element {
+  if (p.mode === "setup")
+    return (
+      <header className="toolbar toolbar--setup" data-tauri-drag-region>
+        <div className="toolbar__lead" data-tauri-drag-region />
+      </header>
+    )
+
   const c = p.controls
   const live = isLivePhase(p.phase)
   const panel = (
