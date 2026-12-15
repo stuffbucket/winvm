@@ -52,6 +52,10 @@ if (bunWarning !== null) console.warn(bunWarning)
 
 const [, , sub, ...rawArgs] = process.argv
 const args = parseArgs(rawArgs)
+if (sub !== undefined && !commands.COMMANDS.has(sub)) {
+  console.error(commands.USAGE)
+  process.exit(2)
+}
 const object = objectOf(sub, args.positional[0])
 if (object !== null && typeof object === "object") {
   console.error(`::error::${object.error}`)
