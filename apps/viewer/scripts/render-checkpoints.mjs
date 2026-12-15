@@ -137,7 +137,7 @@ for (const scheme of only === undefined ? ["dark", "light"] : []) {
     for (const name of ["pointerdown", "keydown"])
       display.addEventListener(name, () => window.__guestEvents++)
   })
-  const trigger = page.getByRole("button", { name: "Checkpoints", exact: true })
+  const trigger = page.getByRole("button", { name: "Saves", exact: true })
   await trigger.focus()
   await page.keyboard.press("Enter")
   await page.waitForSelector(".checkpoints")
@@ -310,7 +310,7 @@ if (!TRANSITIONS_ONLY) {
     await wait(2000)
     await shot(page, `${scheme}-02a-bar-at-rest`)
 
-    await page.getByRole("button", { name: "Automatic checkpoints" }).hover()
+    await page.getByRole("button", { name: "Automatic saves" }).hover()
     await wait(350)
     await shot(page, `${scheme}-02b-automatic-hint`)
 
@@ -377,7 +377,7 @@ if (!TRANSITIONS_ONLY) {
     await page.keyboard.press(" ")
     await wait(200)
 
-    await page.getByRole("button", { name: "Restore this checkpoint" }).click()
+    await page.getByRole("button", { name: "Load This Save" }).click()
     await wait(300)
     await shot(page, `${scheme}-07-go-back`)
     await page.getByRole("button", { name: "Cancel" }).click()
@@ -407,7 +407,7 @@ if (!TRANSITIONS_ONLY) {
     await page.keyboard.press("Escape")
     await wait(900)
 
-    await page.getByRole("button", { name: "New Checkpoint" }).click()
+    await page.getByRole("button", { name: "New Save" }).click()
     await page.keyboard.type("Before the new installer")
     await shot(page, `${scheme}-12-new`)
     await page.keyboard.press("Enter")
@@ -614,8 +614,8 @@ if (!TRANSITIONS_ONLY) {
     )
     check(
       (await panel.locator(".checkpoint-details__kind").innerText()) ===
-        "Taken by you",
-      "the manual kind chip says Taken by you",
+        "Saved by you",
+      "the manual kind chip says Saved by you",
     )
     const closeBox = await panel
       .locator(".checkpoint-details__close")
@@ -771,20 +771,18 @@ if (!TRANSITIONS_ONLY) {
     const why = panel.locator(".checkpoint-details__banner")
     check(
       ((await why.innerText()) ?? "").replace(/\s+/g, " ").trim() ===
-        "Can't restore · Wrong QEMU version",
+        "Can't load · Wrong QEMU version",
       "the reason is one line",
     )
     check(
       ((await why.getAttribute("title")) ?? "").includes(
-        "can't be restored on this machine",
+        "can't be loaded on this machine",
       ),
       "the whole reason is its tooltip",
     )
     check(
-      await panel
-        .getByRole("button", { name: "Restore this checkpoint" })
-        .isDisabled(),
-      "Restore is off",
+      await panel.getByRole("button", { name: "Load This Save" }).isDisabled(),
+      "Load is off",
     )
     await page.keyboard.press("Escape")
     await wait(900)
@@ -850,7 +848,7 @@ if (!TRANSITIONS_ONLY) {
     }
     const before = await rightEnd()
     await shot(page, `${scheme}-50-search-closed`)
-    await page.getByRole("button", { name: "Search checkpoints" }).click()
+    await page.getByRole("button", { name: "Search saves" }).click()
     await wait(500)
     await shot(page, `${scheme}-51-search-open`)
     check(
@@ -863,7 +861,7 @@ if (!TRANSITIONS_ONLY) {
     check(
       (await page
         .locator(".checkpoints__search [role=status]")
-        .textContent()) === "2 checkpoints match",
+        .textContent()) === "2 saves match",
       "the count is said, quietly",
     )
     await page.keyboard.type(" zzz")
@@ -872,7 +870,7 @@ if (!TRANSITIONS_ONLY) {
     check(
       (await page
         .locator(".checkpoints__search [role=status]")
-        .textContent()) === "No checkpoints match",
+        .textContent()) === "No saves match",
       "no match is said",
     )
     await page.getByRole("button", { name: "Clear search" }).click()

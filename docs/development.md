@@ -152,7 +152,7 @@ Scripts serve local `dist`, inject `tests/render/fake-tauri.js`, drive WebKit, a
 | `render-machines.mjs` | Machine menu and editable heading |
 | `render-resources.mjs [outdir]` | CPU/disk layout and legends across data variants |
 | `render-settings.mjs [outdir]` | Settings fixture states and policy controls |
-| `render-sizes.mjs [outdir] [--quick]` | Responsive overview, Checkpoints, and menus; use `--sizes`, `--dsf`, `--screens` to narrow |
+| `render-sizes.mjs [outdir] [--quick]` | Responsive overview, Saves, and menus; use `--sizes`, `--dsf`, `--screens` to narrow |
 | `render-help.mjs [--out <dir>] [--preview <dir>] [--no-build]` | Help pictures and popovers; default output rewrites tracked JPEGs |
 
 For check-only help rendering, supply a separate `--out` directory. For intentional image regeneration, inspect old targets first, regenerate, rebuild the UI, inspect results, and report tracked changes. `--preview` also rebuilds shared `dist`; serialize it with other jobs.

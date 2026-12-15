@@ -57,7 +57,7 @@ area (a 2560x1440 or larger, maximized). So:
 - **No `vh`/`vw` for layout.** The window is the viewport, so `100vh` works, but a size that
   should follow a *region* uses container units (`cqw`/`cqh`, `.display-fit` is a size
   container) so it follows the region, not the window. `innerWidth` in script only where
-  the layout is in script (the Checkpoints canvas), always with a `resize` listener.
+  the layout is in script (the Saves canvas), always with a `resize` listener.
 - **Spacing** is the `--space-*` scale only. A screen's top inset under the toolbar is
   `--space-7` (48): the heading never sits against the toolbar.
 

@@ -7,7 +7,7 @@ else in `docs/design/` or any agent's intuition, **these win**.
 
 1. **Speak to the person, not the file.** UI labels describe what the
    control does in human terms, not the underlying config field.
-   "Take a checkpoint when Windows is idle" — not "autosave.enabled."
+   "Save when Windows is idle" — not "autosave.enabled."
 2. **Power lives in depth, not density.** Common controls are big,
    clear, and one click away. Advanced controls live one level down
    (collapsible sections, an "Advanced" tab, "Reveal in editor"
@@ -59,6 +59,6 @@ Token names below; canonical values in
   inside the outer, or the outer becomes a typographic section.
 - **Desktop only.** No mobile layout; each window has a minimum size
   ([`layout.md`](layout.md)). Media and container queries only reflow a
-  window's content as it is resized (the Checkpoints view, the Files
+  window's content as it is resized (the Saves view, the Files
   window, the overview's height).
 - **`Cmd-K` is reserved**, not bound. Don't repurpose it.

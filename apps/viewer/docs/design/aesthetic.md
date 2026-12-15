@@ -50,7 +50,7 @@ actionable entity** visually cohesive — one card represents one
 *thing the user can act on as a unit*.
 
 **Use a card when:**
-- The contents are the state of a single entity (a checkpoint). The
+- The contents are the state of a single entity (a save). The
   card's borders say "this group of fields belongs together; act on
   them together."
 - The user can perform actions specific to that entity (toggle on/off,

@@ -410,10 +410,10 @@ describe("going back", () => {
   })
   it("says plainly, in one short sentence, what happens to this machine, and that no new machine is made", () => {
     expect(t("checkpoints.goBack.title", { name: "Office" })).toBe(
-      "Restore “Office”?",
+      "Load “Office”?",
     )
-    expect(t("checkpoints.goBack.confirm")).toBe("Restore")
-    expect(t("checkpoints.goBack.saveFirst")).toBe("Take Checkpoint First")
+    expect(t("checkpoints.goBack.confirm")).toBe("Load")
+    expect(t("checkpoints.goBack.saveFirst")).toBe("Save First")
     for (const key of [
       "checkpoints.goBack.bodyLive",
       "checkpoints.goBack.bodyStopped",
@@ -699,18 +699,18 @@ describe("the confirmation's three choices", () => {
     return host
   }
 
-  it("offers Cancel, Take Checkpoint First and Restore, each doing its own thing", () => {
+  it("offers Cancel, Save First and Load, each doing its own thing", () => {
     const cancel = mock(() => undefined)
     const second = mock(() => undefined)
     const confirm = mock(() => undefined)
     const host = render(
       <ConfirmDialog
         open
-        title="Restore “Office installed”?"
+        title="Load “Office installed”?"
         body={<p>Windows returns to exactly how it was.</p>}
-        confirmLabel="Restore"
+        confirmLabel="Load"
         cancelLabel="Cancel"
-        secondaryLabel="Take Checkpoint First"
+        secondaryLabel="Save First"
         onSecondary={second}
         onCancel={cancel}
         onConfirm={confirm}
@@ -723,8 +723,8 @@ describe("the confirmation's three choices", () => {
     ]
     expect(buttons.map((b) => b.textContent)).toEqual([
       "Cancel",
-      "Take Checkpoint First",
-      "Restore",
+      "Save First",
+      "Load",
     ])
     act(() => buttons[1]?.click())
     act(() => buttons[2]?.click())
@@ -1009,7 +1009,7 @@ describe("the control bar", () => {
   it("is one labelled group of buttons that each have a name and a tooltip", () => {
     const { host } = bar()
     expect(host.querySelector("nav")?.getAttribute("aria-label")).toBe(
-      "Checkpoint controls",
+      "Saves controls",
     )
     const buttons = [...host.querySelectorAll("button")]
     expect(buttons.length).toBeGreaterThanOrEqual(6)
@@ -1057,7 +1057,7 @@ describe("the control bar", () => {
     const { host } = bar({ searchOpen: true })
     const box = host.querySelector(".checkpoints__search-box")
     expect(box?.firstElementChild?.getAttribute("aria-label")).toBe(
-      "Search checkpoints",
+      "Search saves",
     )
     expect(box?.firstElementChild?.getAttribute("aria-expanded")).toBe("true")
     expect(box?.querySelector("input")).not.toBeNull()
@@ -1074,14 +1074,14 @@ describe("the control bar", () => {
     expect(onQuery).toHaveBeenCalledWith("")
     expect(document.activeElement).toBe(host.querySelector("input"))
     const status = host.querySelector(".checkpoints__search [role=status]")
-    expect(status?.textContent).toBe("2 checkpoints match")
+    expect(status?.textContent).toBe("2 saves match")
     act(() => root?.unmount())
     document.body.replaceChildren()
     const none = bar({ query: "zzz", matchCount: 0 })
     expect(
       none.host.querySelector(".checkpoints__search [role=status]")
         ?.textContent,
-    ).toBe("No checkpoints match")
+    ).toBe("No saves match")
     expect(
       none.host
         .querySelector(".checkpoints__search")
@@ -1105,23 +1105,21 @@ describe("the control bar", () => {
 
   it("makes Automatic a pressed icon button, and New says why it can't be used", () => {
     const { host, calls } = bar({ showAutomatic: false, live: false })
-    const auto = named(host, "Automatic checkpoints")
+    const auto = named(host, "Automatic saves")
     expect(auto?.getAttribute("aria-pressed")).toBe("false")
     expect(auto?.textContent).toBe("")
     act(() => auto?.click())
     expect(calls.onToggleAutomatic).toHaveBeenCalledTimes(1)
-    const fresh = named(host, "New Checkpoint")
+    const fresh = named(host, "New Save")
     expect(fresh?.disabled).toBe(true)
-    expect(fresh?.getAttribute("title")).toBe(
-      "Start Windows to take a checkpoint",
-    )
+    expect(fresh?.getAttribute("title")).toBe("Start Windows before saving")
     expect(fresh?.textContent).toBe("New")
   })
 
   it("jumps to the newest, takes a checkpoint, finishes, and resets only once something is moved", () => {
     const { host, calls } = bar()
     act(() => named(host, "Newest")?.click())
-    act(() => named(host, "New Checkpoint")?.click())
+    act(() => named(host, "New Save")?.click())
     act(() =>
       [...host.querySelectorAll("button")]
         .find((b) => b.textContent === "Done")
@@ -1142,11 +1140,7 @@ describe("the control bar", () => {
   it("keeps the zoom out of the bar: Reset layout stays, the zoom is its own control", () => {
     const { host } = bar()
     expect(host.querySelector(".checkpoints__zoom")).toBeNull()
-    for (const gone of [
-      "Zoom out (⌘−)",
-      "Zoom in (⌘+)",
-      "Show all checkpoints (⌘0)",
-    ])
+    for (const gone of ["Zoom out (⌘−)", "Zoom in (⌘+)", "Show all saves (⌘0)"])
       expect(named(host, gone)).toBeNull()
     expect(named(host, "Reset layout")).not.toBeNull()
   })
@@ -1318,7 +1312,7 @@ describe("the checkpoint's panel", () => {
     expect(note.getAttribute("aria-label")).toBe("Notes")
     expect(
       [...host.querySelectorAll("button")].some((b) =>
-        /save/i.test(b.textContent),
+        /^save$/i.test(b.textContent),
       ),
     ).toBe(false)
     type(note, "Before the driver update")
@@ -1425,7 +1419,7 @@ describe("the checkpoint's panel", () => {
     const tip =
       host.querySelector(".checkpoint-details__size")?.getAttribute("title") ??
       ""
-    expect(tip).toBe("Disk space on your Mac, at most: checkpoints share space")
+    expect(tip).toBe("Disk space on your Mac, at most: saves share space")
     expect(tip).not.toContain("\n")
   })
 
@@ -1458,10 +1452,10 @@ describe("the checkpoint's panel", () => {
     act(() => folder?.click())
     expect(onReveal).toHaveBeenCalledTimes(1)
     const restore = host.querySelector<HTMLButtonElement>(
-      "footer button[aria-label='Restore this checkpoint']",
+      "footer button[aria-label='Load This Save']",
     )
     expect(restore?.textContent).toBe("")
-    expect(restore?.getAttribute("title")).toBe("Restore this checkpoint")
+    expect(restore?.getAttribute("title")).toBe("Load This Save")
     expect(restore?.querySelector("svg")).not.toBeNull()
     expect(restore?.querySelectorAll("polygon").length).toBe(2)
     act(() => restore?.click())
@@ -1474,12 +1468,12 @@ describe("the checkpoint's panel", () => {
         checkpoint("ok", at(2026, 10, 22, 14), { compatible }),
       )
       expect(host.querySelector(".checkpoint-details__banner")).toBeNull()
-      expect(host.textContent).not.toContain("Can't restore")
+      expect(host.textContent).not.toContain("Can't load")
       const restore = host.querySelector<HTMLButtonElement>(
-        "button[aria-label='Restore this checkpoint']",
+        "button[aria-label='Load This Save']",
       )
       expect(restore?.disabled).toBe(false)
-      expect(restore?.getAttribute("title")).toBe("Restore this checkpoint")
+      expect(restore?.getAttribute("title")).toBe("Load This Save")
       act(() => root?.unmount())
       document.body.replaceChildren()
     }
@@ -1496,10 +1490,10 @@ describe("the checkpoint's panel", () => {
       ".checkpoint-details__banner",
     )
     const full =
-      "It was made with a different version of QEMU, so it can't be restored on this machine."
+      "It was made with a different version of QEMU, so it can't be loaded on this machine."
     expect(banner?.firstElementChild?.tagName.toLowerCase()).toBe("svg")
     expect(banner?.querySelector("span:not([hidden])")?.textContent).toBe(
-      "Can't restore · Wrong QEMU version",
+      "Can't load · Wrong QEMU version",
     )
     expect(banner?.getAttribute("title")).toBe(full)
     expect(banner?.parentElement?.className).toBe("checkpoint-details__figure")
@@ -1514,7 +1508,7 @@ describe("the checkpoint's panel", () => {
     expect(host.querySelector(".checkpoint-details__status")).toBeNull()
     expect(host.textContent).not.toContain("Loads here")
     const restore = host.querySelector<HTMLButtonElement>(
-      "button[aria-label='Restore this checkpoint']",
+      "button[aria-label='Load This Save']",
     )
     expect(restore?.disabled).toBe(true)
     expect(restore?.getAttribute("title")).toBe(full)
@@ -1543,23 +1537,20 @@ describe("the checkpoint's panel", () => {
       expect(t(key)).not.toBe(key)
       expect(t(key).length).toBeLessThan(40)
       expect(t(key)).toMatch(/^(Wrong|Incompatible) /)
-      expect(t(reason as string)).toContain("can't be restored on this machine")
-      expect(`${t(key)}${t(reason as string)}`).not.toMatch(/load/i)
+      expect(t(reason as string)).toContain("can't be loaded on this machine")
+      expect(`${t(key)}${t(reason as string)}`).not.toMatch(/restor/i)
     }
   })
 
   it("says what each kind of checkpoint is, in the same words on the card and in the panel, and in a sentence", () => {
     const words: Record<string, [string, string]> = {
-      manual: [
-        "Taken by you",
-        "You took this one yourself, with New Checkpoint.",
-      ],
-      auto: ["Saved while idle", "Taken automatically while Windows sat idle."],
+      manual: ["Saved by you", "You made this save yourself, with New Save."],
+      auto: ["Saved while idle", "Saved automatically while Windows sat idle."],
       baseline: [
         "Fresh install",
-        "Taken the first time this machine started, once Windows had finished setting up and before you changed anything.",
+        "Saved the first time this machine started, once Windows had finished setting up and before you changed anything.",
       ],
-      stow: ["Saved on suspend", "Taken when Windows was suspended."],
+      stow: ["Saved on suspend", "Saved when Windows was suspended."],
       golden: [
         "Test starting point",
         "A quiet moment saved so automated tests can start from the same state every time.",
@@ -1718,7 +1709,7 @@ describe("the details layer", () => {
     expect(aside()).toBeNull()
     show(A)
     expect(aside()?.getAttribute("data-state")).toBe("open")
-    expect(aside()?.getAttribute("aria-label")).toBe("Checkpoint First")
+    expect(aside()?.getAttribute("aria-label")).toBe("Save details: First")
   })
 
   it("moves focus into the panel when it opens", () => {
@@ -1788,7 +1779,7 @@ describe("the details layer", () => {
     expect(aside()).toBe(first)
     expect(aside()?.getAttribute("data-mark")).toBe("same")
     expect(aside()?.getAttribute("data-state")).toBe("open")
-    expect(aside()?.getAttribute("aria-label")).toBe("Checkpoint Second")
+    expect(aside()?.getAttribute("aria-label")).toBe("Save details: Second")
     expect(
       aside()?.querySelector(".checkpoint-details__title-field")?.textContent,
     ).toBe("Second")
@@ -1906,7 +1897,7 @@ describe("the zoom control", () => {
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Zoom out (⌘−)",
       "Zoom in (⌘+)",
-      "Show all checkpoints (⌘0)",
+      "Show all saves (⌘0)",
     ])
     for (const b of buttons)
       act(() => {
@@ -2146,7 +2137,7 @@ describe("a card", () => {
 
   it("says every kind in the same words as the panel, with what made it as the chip's tooltip", () => {
     const words: Record<string, string> = {
-      manual: "Taken by you",
+      manual: "Saved by you",
       auto: "Saved while idle",
       baseline: "Fresh install",
       stow: "Saved on suspend",
@@ -2168,12 +2159,12 @@ describe("a card", () => {
     const badge = host.querySelector(".checkpoint__badge")
     expect(badge?.closest(".checkpoint__frame")).not.toBeNull()
     expect(badge?.closest(".checkpoint__caption")).toBeNull()
-    expect(badge?.textContent).toBe("Can't restore")
+    expect(badge?.textContent).toBe("Can't load")
     expect(badge?.getAttribute("title")).toBe(
-      "It was made with a different display setup, so it can't be restored on this machine.",
+      "It was made with a different display setup, so it can't be loaded on this machine.",
     )
     expect(host.querySelector(".checkpoint__size")?.getAttribute("title")).toBe(
-      "Disk space on your Mac, at most: checkpoints share space",
+      "Disk space on your Mac, at most: saves share space",
     )
     expect(badge?.querySelectorAll("span").length).toBe(1)
   })
@@ -2194,10 +2185,10 @@ describe("a card", () => {
     expect(label).toContain("Oct 21, 2026 at")
     expect(label).toContain("7.8 GiB")
     expect(label).toContain("Has notes")
-    expect(label).toContain("can't be restored on this machine")
+    expect(label).toContain("can't be loaded on this machine")
     const plain = cardLabel(checkpoint("y", taken), NOW)
     expect(plain).not.toContain("Has notes")
-    expect(plain).not.toContain("can't be restored")
+    expect(plain).not.toContain("can't be loaded")
   })
 
   it("thins its caption out with its width on screen: all, then the name alone, then the picture", () => {

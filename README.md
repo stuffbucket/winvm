@@ -7,7 +7,7 @@ Hypervisor.framework.
 It exists to reproduce Windows-only bugs on your own Mac, for example in a
 [Maximal](https://github.com/stuffbucket/maximal) build, instead of pushing
 and waiting on CI. You build a Windows image once, then start disposable
-copies of it, run commands in them, and save and restore them in seconds.
+copies of it, run commands in them, and save and load them in seconds.
 
 ## Requirements
 

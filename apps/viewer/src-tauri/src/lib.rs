@@ -811,7 +811,7 @@ const MACHINE_ACTIONS: &[(&str, &str)] = &[
     ("vm-resume", "Resume / Wake"),
     ("vm-sleep", "Sleep"),
     ("vm-lock", "Lock Windows"),
-    ("vm-save", "Take a Checkpoint Now"),
+    ("vm-save", "Save Now"),
     ("vm-files", "Files in Windows…"),
     ("vm-files-menu", "Windows Folders in Finder…"),
     ("vm-shells", "Terminal Shells and Folders…"),
@@ -1135,7 +1135,7 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let checkpoints = MenuItem::with_id(
         app,
         "checkpoints",
-        "Checkpoints…",
+        "Saves…",
         true,
         Some("CmdOrCtrl+Shift+T"),
     )?;
