@@ -29,7 +29,6 @@ export default defineConfig({
       ],
       customCss: [
         `${appStyles}/tokens.css`,
-        `${appStyles}/fonts.css`,
         "./src/styles/theme.css",
         "./src/styles/tables.css",
         "./src/styles/header.css",

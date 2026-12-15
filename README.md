@@ -55,7 +55,7 @@ you set it.
 
 - macOS 15 or later on Apple Silicon. Intel Macs are not supported.
 - About 15 GB of disk for the Windows image, plus more for each instance.
-- A Windows 11 ARM64 ISO. See [Setting up](docs/setup.md#getting-windows).
+- Windows 11 ARM64. The app downloads it from Microsoft, or uses an ISO you already have. See [Setting up](docs/setup.md#getting-windows).
 
 ## Install
 
