@@ -145,8 +145,8 @@ describe("the topics", () => {
     expect(text("ability.files")).toBe(
       "Copy files between your Mac and Windows",
     )
-    expect(text("ability.save")).toBe("Save a checkpoint")
-    expect(text("ability.restore")).toBe("Restore a checkpoint")
+    expect(text("ability.save")).toBe("Save the machine")
+    expect(text("ability.restore")).toBe("Load a save")
     expect(text("ability.agent")).toBe(
       "Use winvm from Claude Code and Claude Desktop",
     )

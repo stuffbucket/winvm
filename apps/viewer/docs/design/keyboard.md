@@ -133,7 +133,7 @@ lose to the OS outside capture.
 | `Cmd-,` | Settings | App menu | **shipped** | macOS convention. Brings the main window forward, releases keyboard capture and opens the Settings dialog. |
 | `Cmd-Q` | Quit winvm | App menu | **shipped** | Asks the main window how to close (`close::request`), as `Cmd-W` on the main window does. |
 | `Cmd-T` | New Terminal Tab | File menu | **shipped** | A new tab while the Terminal window is in front; otherwise a new tab in the Terminal window, opened or brought forward (see [`windows.md`](windows.md) → *The Terminal window*). |
-| `Cmd-Shift-T` | Checkpoints | File menu | **shipped** | Brings the main window forward and opens or leaves the Checkpoints view. |
+| `Cmd-Shift-T` | Saves | File menu | **shipped** | Brings the main window forward and opens or leaves the Saves view. |
 | `Cmd-W` | Close | File menu | **shipped** | Closes the Terminal window's tab; on the main window, asks how to close (`close::request`); any other window closes. |
 | `Cmd-Shift-/` | winvm Command Reference | Help menu | **shipped** | Shows the output of `winvm help`. |
 | `Cmd-K` | Command palette | Global | **reserved** | Not bound in v1. The keybind is reserved so users who try it don't accidentally hit a different action. **Don't repurpose.** |
@@ -149,21 +149,21 @@ area: it takes typing, Tab, Enter and the arrows as a text area does, never call
 leave the field). The menu accelerators (⌘⇧T and the rest) are native and still
 work while it has focus.
 
-## Checkpoints canvas
+## Saves canvas
 
-In the Checkpoints view (a window listener on the view while it is open; none
+In the Saves view (a window listener on the view while it is open; none
 of these is sent to Windows). A name field and the search field keep their own
 keys, so none of this acts while one has focus.
 
 | Key | Action | Notes |
 |---|---|---|
 | `S` | Section tool on or off | Tooltip "Section (S)"; the button is `aria-pressed`. Drawing a section turns it off. Not with ⌘, ⌃ or ⌥ held. |
-| `Esc` | Let go, one thing at a time | A carried card put back, Quick Look, a section being drawn, moved or resized, the Section tool, a section's selection, the New Checkpoint form, the search, a selected checkpoint, and last, leave the view. |
+| `Esc` | Let go, one thing at a time | A carried card put back, Quick Look, a section being drawn, moved or resized, the Section tool, a section's selection, the New Save form, the search, a selected save, and last, leave the view. |
 | `Return`, `F2` | Rename the focused section | The name becomes a field, selected; Return keeps it, Esc puts it back. |
 | `←` `→` `↑` `↓` | Move the focused section one grid cell | `⇧` for four. Stops a cell short of another section, Now or the timeline. Without a focused section, the arrows pan. |
-| `Delete`, `Backspace` | Remove the selected or focused section | Only the section: its checkpoints stay where they are. No confirmation. `⌘⌫` still deletes the selected checkpoint (after a confirmation). |
-| `⌥` `←` `→` `↑` `↓` | Move the selected checkpoint | `⇧` for more (16 units, 64 with `⇧`). It lands in the section its centre is in, or loose. |
-| `Tab` | Next control | Sections are groups ("Section: Name, 3 checkpoints") in reading order, before the cards. |
+| `Delete`, `Backspace` | Remove the selected or focused section | Only the section: its saves stay where they are. No confirmation. `⌘⌫` still deletes the selected save (after a confirmation). |
+| `⌥` `←` `→` `↑` `↓` | Move the selected save | `⇧` for more (16 units, 64 with `⇧`). It lands in the section its centre is in, or loose. |
+| `Tab` | Next control | Sections are groups ("Section: Name, 3 saves") in reading order, before the cards. |
 
 Sections announce what was done (created, renamed, moved, resized, removed) in
 a quiet `role="status"` line.
@@ -177,7 +177,7 @@ a quiet `role="status"` line.
   aren't system-wide hotkeys.
 - **In-window bindings**: `keydown` listeners in the window's frontend
   code: the Terminal window's tab keys
-  (`features/terminal/TerminalWindow.tsx`), the Checkpoints canvas
+  (`features/terminal/TerminalWindow.tsx`), the Saves canvas
   (`features/checkpoints/CheckpointCanvas.tsx`), the Files window
   (`features/files/FilesWindow.tsx`). Keys for Windows go through the
   screen's own listeners (`features/screen/`).

@@ -8,7 +8,7 @@ import {
   weight,
 } from "../../../../apps/viewer/ui/src/styles/theme"
 
-const PANGRAM = "Windows 11 on Apple silicon, saved and restored in seconds"
+const PANGRAM = "Windows 11 on Apple silicon, saved and loaded in seconds"
 
 const meta = {
   title: "Foundations/Type",

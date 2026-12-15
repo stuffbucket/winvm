@@ -67,7 +67,7 @@ person can see Windows yet.
   Retrying reconnects the display without reinstalling or restarting Windows.
 - Keep guest input disabled until the setup surface has left.
 
-## Checkpoint card
+## Save card
 
 One object, not a picture with text under it: a button that is the card's
 surface (`--surface-card`, hairline `--border-subtle`, `--radius-card`,
@@ -76,12 +76,12 @@ caption plate attached below it (a hairline between them, no gap). Selection,
 hover, the carried shadow and the highlight ring are drawn on the button, so
 they wrap both.
 
-The plate's rows, each fact in one place (`windows.md` → *Checkpoints*):
+The plate's rows, each fact in one place (`windows.md` → *Saves*):
 
 | Row | Fact | Treatment |
 |---|---|---|
 | 1 | name | `--text-strong`, 1.15 em, `--weight-lg`, one line, ellipsis |
-| 2 | when taken | `--text-muted`, tabular figures, one line |
+| 2 | when saved | `--text-muted`, tabular figures, one line |
 | 2, trailing | size | `--text-muted`, tabular figures, at the row's end |
 | 1–2, leading | kind | modest glyph, no pill; the full kind and explanation remain in its tooltip and accessible name |
 | 3 | note, if any | notebook glyph + first line, `--text-muted`, ellipsis; whole note as `title` |
@@ -97,16 +97,16 @@ invented guest controls or visible "No picture" copy.
   transform.
 - Glyphs are the shared `Icon` set: camera (Manual), timer (Automatic), flag
   (Fresh install), archive (Saved on suspend), flask (Test starting point),
-  notebook-pen (a note), triangle-alert (can't restore).
-- Status is not a row: a card Windows can't restore here is dashed and its
-  picture greyed, with a warning banner ("Can't restore", one line, 80%
+  notebook-pen (a note), triangle-alert (can't load).
+- Status is not a row: a card Windows can't load here is dashed and its
+  picture greyed, with a warning banner ("Can't load", one line, 80%
   opaque `--status-warning`; the panel's, see *Properties panel*) across the
   picture's foot, the whole reason in its `title`. Narrower than the plate's
   full width the banner is the icon alone in a small disc in the picture's corner.
 - The size's `title` says what it counts: "Disk space on your Mac, at most:
-  checkpoints share space".
+  saves share space".
 - Absent data is absent: no kind chip placeholder, no empty note row.
-- One `aria-label` states everything the card shows, plus whether it can be restored
+- One `aria-label` states everything the card shows, plus whether it can be loaded
   here; the children are decoration for assistive technology.
 
 ## Callouts (banners)
@@ -127,7 +127,7 @@ section, or inside the card it's about.
 - Title says what happened in plain words ("Couldn't open that folder");
   detail carries the server's message; the action fixes it.
 - A section's load error goes above its content, not after it.
-- Inline field validation (e.g. a checkpoint name that's too long)
+- Inline field validation (e.g. a save name that's too long)
   stays a caption next to the field.
 
 ## Empty states
@@ -138,7 +138,7 @@ action that fills it if the user can take it here. Dashed border, not
 a card — it holds no entity. Don't show an empty state and an error at
 the same time; the error wins.
 
-## Canvas control bar (Checkpoints)
+## Canvas control bar (Saves)
 
 A full-window canvas keeps its controls in one bar floating at the bottom
 centre (`SpatialCanvasControlGroup`, as monimal's canvas does), never in a
@@ -175,10 +175,10 @@ chrome the native title bar already supplies.
   - *Words.* Placeholder "Search names and notes" (no key hints in it). Esc clears
     and folds it; the x clears and keeps the cursor in the field. How many cards
     match is said to a screen reader (`role="status"`, never drawn: the results
-    list shows them, and "No checkpoints match" when none do). Cards that don't
+    list shows them, and "No saves match" when none do). Cards that don't
     match dim.
 
-### Zoom control (Checkpoints)
+### Zoom control (Saves)
 
 The zoom is its **own** floating pill in the lower left (`ZoomControl.tsx`),
 apart from the bar: minus, the figure (53%), plus, show everything. Same
@@ -201,13 +201,13 @@ bar), `--space-4` from the window's edges.
 - **Narrow windows.** At 820 px wide and under (the window's minimum is 720),
   the centred bar would meet it, so it moves up and stands above the bar.
 
-### Section (Checkpoints)
+### Section (Saves)
 
-A **section** is a named container drawn on the checkpoints canvas, after
+A **section** is a named container drawn on the Saves canvas, after
 FigJam's (`Section.tsx`, `useSections.ts`; the rules are pure, in
-`sections.ts`). Checkpoints can be put in one; carrying the section carries
+`sections.ts`). Saves can be put in one; carrying the section carries
 them. It is for a person's own grouping ("before the update", "bug 4521"); it
-is not a day, and it never deletes a checkpoint.
+is not a day, and it never deletes a save.
 
 - **The tool.** An icon button in the bar, between Automatic and Reset layout:
   a dashed region with a small tab at its top left. `aria-pressed` while it is
@@ -247,7 +247,7 @@ is not a day, and it never deletes a checkpoint.
   edge's middle, 8 px drawn (2 px `--accent` stroke on `--surface-card`) over a
   hit area of at least 12 px (16 px at the corners) at every zoom, with the
   resize cursors, and a ring in `--accent`. A small x on the tab removes the
-  section ("Remove section", tooltip says its checkpoints stay). The focus ring
+  section ("Remove section", tooltip says its saves stay). The focus ring
   is the body's outline.
 - **Grid.** The grid is 24 world units (`GRID`). Drawing, moving and resizing
   snap what moves to it (a move snaps the top left, a resize the edges it
@@ -271,7 +271,7 @@ is not a day, and it never deletes a checkpoint.
   loose cards takes in those whose centre is inside, on release. Now cannot be
   put in one.
 - **Keys.** Tab reaches each section (a `group` named "Section: Name, 2
-  checkpoints"), in reading order (top to bottom, left to right). Return or F2
+  saves"), in reading order (top to bottom, left to right). Return or F2
   renames; arrows move it a cell, Shift four, stopping at what is in the way;
   Delete or Backspace removes it; Esc lets go of it. What was done is said
   quietly in a `role="status"` line (created, renamed, moved, resized,
@@ -280,12 +280,12 @@ is not a day, and it never deletes a checkpoint.
   and its cards stay exactly where they are, as loose cards. There is no undo
   (the canvas keeps no history).
 
-## Properties panel (Checkpoints)
+## Properties panel (Saves)
 
-The selected checkpoint's panel (`CheckpointDetails.tsx`) is a properties panel in
+The selected save's panel (`CheckpointDetails.tsx`) is a properties panel in
 the way of Figma's UI3: **the values are the fields**. Nothing is a form until it
 is touched. It is a **layer**, not a card (`CheckpointDetailsLayer`; the camera
-and the layer's geometry are in `windows.md` → *Checkpoints*), and its content
+and the layer's geometry are in `windows.md` → *Saves*), and its content
 mirrors the card's caption plate, so a person who knows the card knows the panel.
 **One fact, one place:** the title, the date, the kind and the size are in the
 caption and in no properties list.
@@ -297,11 +297,11 @@ caption and in no properties list.
   floating panels. It eases in from the left (`motion.md`) and, when nothing is
   selected, out the same way; it stays in the page until it has gone, is `inert`
   while it goes, and a rapid select, deselect, select turns the slide round
-  rather than stacking another. Another checkpoint is a change of content, in
+  rather than stacking another. Another save is a change of content, in
   place.
 - **Order, top to bottom:** the picture (full width, a hairline under it; click
-  or Space for Quick Look; the can't-restore banner across its foot when it
-  applies); the title; when it was taken (`--text-muted`, tabular); the kind chip
+  or Space for Quick Look; the can't-load banner across its foot when it
+  applies); the title; when it was saved (`--text-muted`, tabular); the kind chip
   (the card's, the same words and glyph) with the size at the row's end (the
   kind's sentence is the chip's hover only); **the break**; the note; the
   properties (Tags); the actions footer. There is no title bar
@@ -315,25 +315,25 @@ caption and in no properties list.
   that can't be kept says why in a line under it and the field stays; emptied, it
   says what the title falls back to. No separate "Title" or "Name" field.
 - **The kind says how it came about**, in plain words and never the CLI's:
-  Taken by you, Saved while idle, Fresh install, Saved on suspend, Test starting
+  Saved by you, Saved while idle, Fresh install, Saved on suspend, Test starting
   point. Each has one sentence, the chip's `title` and nowhere else; no "stow", "pristine" or "golden" in what a person reads. The table is
-  in `windows.md` → *Checkpoints*.
-- **Can't restore is a status, not a property.** When it can, nothing is
+  in `windows.md` → *Saves*.
+- **Can't load is a status, not a property.** When it can, nothing is
   said (compatible is the default and not worth a row). When it can't: a
   **banner across the foot of the picture**, laid over it at its full width
   (square, as the picture is), one line, ellipsis when it is too narrow: the
-  warning glyph, then "Can't restore · Wrong QEMU version". Its fill is
+  warning glyph, then "Can't load · Wrong QEMU version". Its fill is
   `--status-warning` at 80% opacity (20% see-through, so the screenshot shows
   faintly through), deepened one step toward `--text-strong` and its ink is
   `--surface-card`, so it is dark ink on the dark theme's amber and light ink on
   the light theme's brown. Over the darkest and the lightest possible picture
   that is at least 4.75:1 (light theme, over white) and 6.73:1 (dark theme, over
   black), checked in `docs/design/color.md`'s way. The whole sentence is its
-  `title` and the accessible description (`aria-describedby`) of Restore, which
+  `title` and the accessible description (`aria-describedby`) of Load This Save, which
   is disabled with the same sentence as its tooltip. The card has the same
-  banner at its full-caption zoom, "Can't restore" alone, the same tooltip; at
+  banner at its full-caption zoom, "Can't load" alone, the same tooltip; at
   lower zooms it keeps its small circular warning glyph. One verb for the whole
-  feature: *restore*.
+  feature: *load*.
 - **One break.** A single hairline separates the caption (picture, title, date,
   kind and size) from what can be changed. Nothing else in the panel draws a
   rule except the one under the picture and the one over the actions.
@@ -347,24 +347,24 @@ caption and in no properties list.
   for every row (labels start with the note's text; values start together),
   `--size-xl` high, values selectable, no heading over them. A value that can be
   edited (Tags) looks like the others until hovered or focused. Memory storage
-  is a row too. Under the rows, Protect Checkpoint is a secondary button with
+  is a row too. Under the rows, Protect Save is a secondary button with
   the lock glyph and `aria-pressed`; what protection means is its tooltip and
   accessible description (on its wrapper, so a disabled one still says why).
   There is **no save name** row: the technical name is not something a person reads. The way
-  to the checkpoint's files is the folder button in the actions.
+  to the save's files is the folder button in the actions.
 - **The size says what it counts**, on hover only: "Disk space on your Mac, at
-  most: checkpoints share space" (card and panel). It is the memory file plus the
+  most: saves share space" (card and panel). It is the memory file plus the
   disk copy's allocated blocks plus the firmware variables
   (`saves.ts` `bytes`); the disk copies are APFS clones that share blocks, so it
   overstates what deleting one would free.
 - **Actions** are in the footer: Delete… (ghost, `--status-error`, icon and
   word, at the left, apart from the primary and always confirmed); then, at the
   right, two icon buttons: the **folder** (ghost, "Show in Finder": opens the
-  checkpoint's folder on the Mac; `winvm show save` names it, the shell's
-  `open_folder` command opens it) and the **rewind** `⏪` (primary, "Restore
-  this checkpoint", tooltip and `aria-label`). A button that can't be used is
-  disabled and its tooltip says why. Restore asks first; what it says is in
-  `windows.md` → *Checkpoints*.
+  save's folder on the Mac; `winvm show save` names it, the shell's
+  `open_folder` command opens it) and the **rewind** `⏪` (primary, "Load
+  This Save", tooltip and `aria-label`). A button that can't be used is
+  disabled and its tooltip says why. Load This Save asks first; what it says is in
+  `windows.md` → *Saves*.
 - **Keyboard.** Focus moves to the layer when it opens and back to the card when it
   closes from inside it; Esc closes it unless a field is being edited (then it
   puts that field back first); Tab moves through the close button, the picture,
@@ -411,7 +411,7 @@ itself is documentation and never mentions the machine's state. See [`windows.md
     says what it shows. It is one image, not a card inside the card.
   - *Cropping.* Show only what the topic explains, as a window: the
     Terminal and Files with their traffic lights, or the full-display
-    Checkpoints canvas without window chrome. When the subject is a panel (Use
+    Saves canvas without window chrome. When the subject is a panel (Use
     with Claude), clip to the panel's box plus a margin so it sits on the
     guest's screen, and move it clear of the toolbar first; never include the
     toolbar's row of icons. `scripts/render-help.mjs` does the clipping

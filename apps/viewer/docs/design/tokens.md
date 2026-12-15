@@ -34,7 +34,7 @@ in a doc or commit message, use its name — never inline the value.
 | `--radius-chip` | Chip radius | Chips, count badges | Cards |
 | `--radius-pill` | Fully rounded | Status dots, round badges | Anything text-heavy |
 | `--border-width-hairline` / `-thin` / `-thick` / `-heavy` | Border widths | Reference by name | Off-scale borders |
-| `--content-max` | Settings dialog max-width | `.settings-dialog`; the Checkpoints status line's measure | The overview's column (uses `--overview-measure`) |
+| `--content-max` | Settings dialog max-width | `.settings-dialog`; the Saves status line's measure | The overview's column (uses `--overview-measure`) |
 
 ## Elevation
 

@@ -43,8 +43,8 @@ function Board({
     <SpatialCanvasSurface
       open
       embedded
-      title="Checkpoints"
-      description="Every checkpoint on a canvas"
+      title="Saves"
+      description="Every save on a canvas"
       className="sb-canvas"
     >
       <SpatialCanvas>
@@ -122,7 +122,7 @@ export const SearchResults: Story = {
   name: "Search results",
   render: () => (
     <div className="sb-pane">
-      <SpatialCanvasSearchResults label="Checkpoints" emptyMessage="No match">
+      <SpatialCanvasSearchResults label="Saves" emptyMessage="No match">
         <SpatialCanvasSearchResult
           title="Office installed"
           description="12 days ago"
@@ -150,7 +150,7 @@ export const NoResults: Story = {
   name: "Search, no results",
   render: () => (
     <div className="sb-pane">
-      <SpatialCanvasSearchResults label="Checkpoints" emptyMessage="No match">
+      <SpatialCanvasSearchResults label="Saves" emptyMessage="No match">
         {[]}
       </SpatialCanvasSearchResults>
     </div>

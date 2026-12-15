@@ -60,18 +60,16 @@ try {
     await page.evaluate(() => window.__fakeMenu("settings"))
     await page.waitForSelector(".settings-dialog[open]")
     await page
-      .getByLabel("Idle minutes before a checkpoint", { exact: true })
+      .getByLabel("Idle minutes before saving", { exact: true })
       .waitFor()
     check(
       await page.evaluate(() => window.__menuEnabled?.["vm-stop"] === false),
       `${scheme}: native power is disabled while Settings is modal`,
     )
     await page
-      .getByLabel("Idle minutes before a checkpoint", { exact: true })
+      .getByLabel("Idle minutes before saving", { exact: true })
       .fill("15")
-    await page
-      .getByLabel("Automatic checkpoints to keep", { exact: true })
-      .fill("5")
+    await page.getByLabel("Automatic saves to keep", { exact: true }).fill("5")
     await page.getByRole("button", { name: "Apply Policy" }).click()
     await page.waitForFunction(() => window.__policyWrites?.length === 1)
     const writes = await page.evaluate(() => window.__policyWrites)

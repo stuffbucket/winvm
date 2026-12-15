@@ -5,22 +5,21 @@ rest of these design docs, except where this page says otherwise.
 
 ## Words
 
-The CLI and the code say *instance*, *image* and *save*; the app never does.
+The CLI and the code say *instance* and *image*; the app never does.
 A person asked "instance of what?", so in every UI string:
 
 | In the code | In the app |
 |---|---|
 | instance | Windows machine, or machine once it is clear ("Windows machines", "New Machine…", "this machine") |
 | image (the base disk an instance starts from) | Windows image |
-| save (`winvm save`: the whole machine, RAM and disk, at a moment) | checkpoint ("New Checkpoint", "Restore", "Keep checkpoints"); never "save", which a person reads as saving a document |
+| save (`winvm save`: the whole machine, RAM and disk, at a moment) | save, and load to go back to one ("New Save", "Load", "Keep saves"): the CLI's own words, as in a game |
 
-Keep `-i`, `instance`, `image` and `save` in the CLI, its help and these
-docs' code references; they are the command line's words. Kinds of
-checkpoint say how each came about, never the CLI's word for it: Taken by you
-(manual), Saved while idle (auto), Fresh install (baseline), Saved on suspend
-(stow) and Test starting point (golden); see *Checkpoints* for what makes
-each. A checkpoint Windows can't restore on this machine "can't restore
-here", not "can't load".
+Keep `-i`, `instance` and `image` in the CLI, its help and these docs' code
+references; they are the command line's words. Kinds of save say how each
+came about, never the CLI's word for it: Saved by you (manual), Saved while
+idle (auto), Fresh install (baseline), Saved on suspend (stow) and Test
+starting point (golden); see *Saves* for what makes each. A save Windows
+can't load on this machine says "can't load".
 
 ## Layers
 
@@ -37,7 +36,7 @@ Back to front:
    when open. They take space and push the display, never cover it.
 2. **Floating.** The toolbar's popovers and the confirmation dialog
    (`<dialog>`, top layer). Files and terminals are windows of their own.
-3. **Full display.** Checkpoints (below), expanding the existing window
+3. **Full display.** Saves (below), expanding the existing window
    through macOS same-Space fullscreen. An opaque surface shields the guest;
    the live screen appears only in Now. Its confirmations are the same
    `<dialog>`, above it. Dismissal restores the original window.
@@ -48,7 +47,7 @@ The title bar is an overlay (`TitleBarStyle::Overlay`, hidden title), so
 the toolbar is the drag region and leaves room for the traffic lights.
 Left to right: the machine picker; what is happening, in words; power
 (Start or Shut down, Restart, Pause or Resume); things to do in Windows
-(Terminal, Files in Windows, Checkpoints, Use with Claude); input (Capture
+(Terminal, Files in Windows, Saves, Use with Claude); input (Capture
 Keyboard); view (Fit to
 window, Open in Screen Sharing, Details). Nothing else: no meters, no
 heading repeating the window title.
@@ -87,8 +86,8 @@ Advanced, folded, the Windows image (`winvm list --json`) and Start it now
 (on). It runs `winvm create`, shows the new machine, and starts it if asked.
 
 **Delete "<name>"…** is the confirmation dialog: it says the disk goes (and
-with it everything in Windows) and the checkpoints too, unless Keep
-checkpoints is ticked, and that it can't be undone. A running machine is
+with it everything in Windows) and its saves too, unless Keep saves is
+ticked, and that it can't be undone. A running machine is
 turned off first, and the button says so: Turn Off and Delete. It runs
 `winvm destroy [--keep-saves]` and shows the next machine.
 
@@ -160,7 +159,7 @@ missing.
 **What you can do** (`features/help/`), a `--text-sm` muted title over one
 outlined list (a hairline border and `--radius-card`, no fill, rows split by
 hairlines) of five rows: Open a Windows terminal, Copy files between your Mac
-and Windows, Save a checkpoint, Restore a checkpoint, Use winvm from
+and Windows, Save the machine, Load a save, Use winvm from
 Claude Code and Claude Desktop. The title is the same whatever the state;
 the rows say what the state allows. A row is a button: the toolbar button's
 own glyph in a column of its own (`--size-md`, `--link`), the label in
@@ -179,13 +178,13 @@ put away or not set up, so most rows are unavailable there:
 |---|---|---|---|---|
 | Open a Windows terminal | yes | Resume Windows first | Start Windows first | Set up Windows first |
 | Copy files between your Mac and Windows | yes | Resume Windows first | Start Windows first | Set up Windows first |
-| Save a checkpoint | yes | yes | Start Windows first | Set up Windows first |
-| Restore a checkpoint | yes | yes | yes (it starts Windows from the checkpoint) | Set up Windows first |
+| Save the machine | yes | yes | Start Windows first | Set up Windows first |
+| Load a save | yes | yes | yes (it starts Windows from the save) | Set up Windows first |
 | Use winvm from Claude Code and Claude Desktop | yes | Resume Windows first | Start Windows first | Set up Windows first |
 
-Asleep is the same as paused except that Save a checkpoint also asks to
-resume (the Checkpoints view takes one only while Windows runs or is paused),
-and while Windows is starting every row but Restore a checkpoint waits
+Asleep is the same as paused except that Save the machine also asks to
+resume (the Saves view saves only while Windows runs or is paused),
+and while Windows is starting every row but Load a save waits
 ("Windows is still starting"). An unavailable row is `aria-disabled="true"`,
 not `disabled`: it stays in the Tab order and opens its help, because help is
 information and only the action is unavailable. It looks like every other row, with the reason under the label in
@@ -202,19 +201,19 @@ knowing, with previous and next topic at the foot. The words are
 `help.<topic>.*` in `en.json`; the pictures are `features/help/img/`, made
 by `scripts/render-help.mjs` (below). Each claim is one the app, the CLI or
 `docs/` makes: the Terminal and Files windows and the toolbar's buttons
-(above), Checkpoints and their automatic kinds (`docs/saves.md`,
+(above), saves and their automatic kinds (`docs/saves.md`,
 `docs/background.md`), and Use with Claude (`docs/cua.md`).
 
 **The help pictures.** `bun scripts/build-ui.ts`, then
 `PLAYWRIGHT_DIR=… node scripts/render-help.mjs` from `apps/viewer` renders
 the Terminal window (against `tests/render/help-term-server.ts`, a fake guest
-that plays a short session), the Files window, the Checkpoints view (new
-checkpoint; browsing; one selected, with Restore) and the Use with
+that plays a short session), the Files window, the Saves view (New Save;
+browsing; one selected, with Load) and the Use with
 Claude panel, in WebKit against `tests/render/fake-tauri.js` and
 `fake-help.js`, on a fixed clock so Today and Yesterday read the same every
 time. It writes `<topic>-<figure>.light.jpg` and `.dark.jpg` (1200 × 675)
 into `features/help/img/`; commit them. They are the real windows, so run it
-again, and commit, whenever the Terminal, Files, Checkpoints or Use with
+again, and commit, whenever the Terminal, Files, Saves or Use with
 Claude panel changes shape. `--preview <dir>` also screenshots the list and
 every popover at three sizes, and the list of a suspended machine with the
 help of an unavailable row open.
@@ -269,7 +268,7 @@ and when the screen goes away (Start) or another machine is shown: no Save
 button. If a save fails it says so under the note and tries again at the next
 chance. It is kept by `winvm note -i <name>` (`packages/core/src/machinenote.ts`)
 in `$XDG_DATA_HOME/winvm/machine-notes/<instance>.json`, apart from the notes
-on checkpoints, and goes with the machine when it is deleted. It takes no key
+on saves, and goes with the machine when it is deleted. It takes no key
 the app uses: Esc finishes writing (saves, leaves the field), everything else
 is typing. Nothing is captured for Windows here; the machine isn't running.
 
@@ -286,7 +285,7 @@ the same grid cell, which gives the area the height of its text): no
 measuring in script. `scripts/render-overview.mjs` measures it in WebKit.
 
 **The backdrop** is behind the whole screen: the screenshot from when the
-machine was put away (else the newest checkpoint's picture), at 16% opacity,
+machine was put away (else the newest save's picture), at 16% opacity,
 blurred (`--space-6`), saturation 0.8, contrast 0.85, brightness 0.75, out of
 the layout so nothing moves when it arrives; it fades in once loaded. A
 machine with no picture gets a drawn wallpaper under the same treatment: soft
@@ -393,19 +392,19 @@ above the display.
 | Esc | cancel a rename or a drag; clear the selection |
 | ⌘W | close the window |
 
-## Checkpoints
+## Saves
 
-Time Machine's way back, for a Windows machine: every checkpoint on an
+Time Machine's way back, for a Windows machine: every save on an
 infinite canvas (`features/checkpoints/`, on `@winvm/canvas`, monimal's
 spatial canvas). The toolbar's clock opens it, as do ⌘⇧T and File →
-Checkpoints…; Option-click or right-click on the clock shows a native menu
-with Take a Checkpoint Now and Show Checkpoints….
+Saves…; Option-click or right-click on the clock shows a native menu
+with Save Now and Show Saves….
 
 **In and out.** The existing window expands to the full display through
 Tauri's macOS same-Space fullscreen, without creating a new Space. Native
 geometry changes immediately; the canvas eases in from 80% to 100%, opacity
 0 to 1 and 4 px blur to clear over 200 ms, already showing Now and the newest
-checkpoints. Done, Esc or a click on Now reverses that treatment in place,
+saves. Done, Esc or a click on Now reverses that treatment in place,
 then restores the original frame, chrome and Dock/menu presentation. An
 already-native-fullscreen window stays fullscreen. Under reduced motion the
 canvas appears and goes at once.
@@ -413,18 +412,18 @@ canvas appears and goes at once.
 The full-display surface is opaque throughout: the live guest never shows
 behind a shrinking canvas or receives its input. A token-derived vignette
 closes in the edges and sinks into the surface color toward the oldest
-checkpoints. There is no enlarged copy of the framebuffer behind it. The
+saves. There is no enlarged copy of the framebuffer behind it. The
 real screen and noVNC connection remain mounted, with guest input and size
-requests held until the original window returns. Restoring a checkpoint
+requests held until the original window returns. Loading a save
 leaves the same way, once Windows is back at that moment. The camera stays
 still on entry and exit, and flies only *within* the view (below).
 
 **Layout.** Time runs up the canvas, as Time Machine's windows recede into
 the screen. Now, the running machine (its live screen, copied into the card
 a few times a second; its state when it is off), is the large card at the
-front, at the bottom. Above it, one block per day with checkpoints, the
+front, at the bottom. Above it, one block per day with saves, the
 newest day nearest, its date above it (Today, Yesterday, a weekday this
-week, else the date): the day's checkpoints left to right as taken, six to
+week, else the date): the day's saves left to right as made, six to
 a line. Each older day is drawn a little smaller and fainter (7% a day, down
 to 62%), so the stack reads as going back in time and in depth. Far out,
 where the dates no longer fit, only the months are named, beside the stack.
@@ -441,25 +440,25 @@ sand/clay and sage colors, with no taskbar, desktop chrome or invented text.
 "No picture" remains its tooltip, not copy drawn in the image.
 
 It is one focusable button, so selection, hover, carrying and the highlight
-ring take all of it. Below the picture (`components.md` → *Checkpoint card*):
+ring take all of it. Below the picture (`components.md` → *Save card*):
 
 1. a modest leading glyph says how it came to be (the full kind remains in
    its tooltip and accessible name, rather than a visible pill);
 2. its name (its notes' title, else its name), strong, on the first row;
-3. when taken, as Finder says it, muted, with its size at that row's end;
+3. when saved, as Finder says it, muted, with its size at that row's end;
 4. its note, only when it has one: a notebook and the first line, muted and
    cut with an ellipsis (the whole note is its tooltip).
 
 The kind is never on the picture, and the note is never an icon beside the
 name: they are different facts and read differently. Absent data shows
-nothing. One that Windows can't restore here is dashed and grey, with a warning
-banner ("Can't restore", one line, 80% opaque) across its picture's foot where
+nothing. One that Windows can't load here is dashed and grey, with a warning
+banner ("Can't load", one line, 80% opaque) across its picture's foot where
 the card is wide enough for words (a small circular warning glyph in the corner
 below that), which is the card's
 state, not a row of its caption (the reason is its tooltip and part of its
 accessible name; the panel says it in a few words, the whole reason on hover). The accessible name is the
 whole of it: name, kind, when, size, "Has notes" when it has, and the reason
-when it can't be restored.
+when it can't be loaded.
 
 **Words read at any zoom.** Card words are drawn at least 12 px on screen
 (`--text-sm` at 86%), scaled up in the world as the camera pulls back rather than
@@ -498,30 +497,30 @@ the left edge of its own cards, which is the one rule.
 
 **Sections.** A person's own grouping, drawn with the Section tool in the bar
 (S; pattern and rules in [`components.md`](components.md) → *Section
-(Checkpoints)*). A section is a named container: its tab carries its name,
-edited in place; checkpoints are put in it by dropping them (the section their
+(Saves)*). A section is a named container: its tab carries its name,
+edited in place; saves are put in it by dropping them (the section their
 picture's centre is in), and carrying the section carries them, each keeping its
 place relative to the section's top left. Corners and edges are on a grid of 24
 world units, which is drawn only while a section is being drawn, moved or
 resized. Sections never touch one another, Now or the timeline (one cell
 between), and they sit under the cards. They do not replace the days: the
-automatic layout is unchanged and still places every checkpoint, new ones
+automatic layout is unchanged and still places every save, new ones
 included, outside any section; the day's date follows the day's cards that are
 in no section (the cluster rule above, over those only), and a day with all its
 cards in sections has no date. A section is a person's, so *Reset layout* puts
 back only the loose cards: sections, their names and what is in them stay (a
 card's place in a section is the section's, not a move). Removing a section
-(Delete, or the x on its tab) never touches a checkpoint: they stay where they
+(Delete, or the x on its tab) never touches a save: they stay where they
 are, loose. Sections are kept per machine in the same settings as the moves
-(`checkpoints.sections`: `{ id, name, x, y, w, h }` and, per checkpoint, its
+(`checkpoints.sections`: `{ id, name, x, y, w, h }` and, per save, its
 section and offset), made sound when read: on the grid, not touching, a deleted
-checkpoint dropped, a section allowed to be empty.
+save dropped, a section allowed to be empty.
 
-**The timeline**, down the right edge: a tick per day with checkpoints,
+**The timeline**, down the right edge: a tick per day with saves,
 evenly spaced (by turn, not by time, so a busy day and a quiet month take
 the same room), months named where they start, Now at the bottom. The day
 in view is named in `--link`; hovering names any day. Click or drag flies
-there; the chevrons above and below step one checkpoint older or newer.
+there; the chevrons above and below step one save older or newer.
 
 **Moving around.** Every camera move eases in and out (log-space zoom; a
 flight pans while zoomed out, then closes in) and, with reduced motion,
@@ -540,80 +539,80 @@ It is not a card beside the canvas and it does not resize it: it eases in from
 the left (a 220 ms slide with a short fade, decelerating) and eases out the
 same way on Esc (when nothing is being edited), the close button, a click on
 empty canvas or Now (180 ms, accelerating), staying in the page until it has,
-so the way out is seen. Picking another checkpoint changes what it says in
+so the way out is seen. Picking another save changes what it says in
 place, with no new slide. Focus goes into it when it opens and, when it closes
 from inside, back to the card. Reduced motion: it appears and goes.
 
 Its layout mirrors the card's caption plate, each fact in one place: the
 **larger screenshot** at the top (click it, or press Space, for Quick Look; the
-close button floats over its top right); **only when Windows can't restore it
-here, a one-line banner across the screenshot's foot** ("Can't restore · Wrong
+close button floats over its top right); **only when Windows can't load it
+here, a one-line banner across the screenshot's foot** ("Can't load · Wrong
 QEMU version", the warning glyph first, 80% opaque warning tone; the whole
-reason on hover, in Restore's tooltip and as its accessible description; nothing
+reason on hover, in Load This Save's tooltip and as its accessible description; nothing
 at all when it can); under it the **title**, edited where
 it stands (click, Return or F2; Return keeps, Esc puts it back; one that can't
-be kept says why under it); when it was taken, muted; how it came about as the
+be kept says why under it); when it was saved, muted; how it came about as the
 card's chip, with its size at the row's end (what made it is the chip's hover, not
 a line of text; the size's hover says it is the space on the Mac's disk, at
-most, since checkpoints share space); then **one break**; its **note**, written
+most, since saves share space); then **one break**; its **note**, written
 as text (placeholder "Add a note"),
 saved by itself after a pause with no Save button (Esc puts it back), to
 `$XDG_DATA_HOME/winvm/notes/<instance>/<save>.json` through `winvm edit save`;
 then the rows for what is more: its tags (editable, comma-separated) and how
-its memory is stored (Compressed (zstd), Fast restore (uncompressed), or
+its memory is stored (Compressed (zstd), Fast load (uncompressed), or
 Uncompressed (legacy)); there is no save-name row. Under them, **Protect
-Checkpoint** / **Unprotect Checkpoint** (a pressed toggle, `winvm protect
+Save** / **Unprotect Save** (a pressed toggle, `winvm protect
 save`): what it means is its tooltip, not a line of text. Saved on suspend
-can't be protected (the tooltip says to take a named checkpoint instead). A
-protected checkpoint shows a lock at the end of its card's name row, stays in
+can't be protected (the tooltip says to use New Save to keep a named copy). A
+protected save shows a lock at the end of its card's name row, stays in
 view when Automatic ones are hidden, and can't be deleted until it is
 unprotected. Last, Delete…, a folder button (**Show in Finder**: opens the
-checkpoint's folder, `~/.local/state/winvm/saves/<instance>/<save>/`, which
-`winvm show save` names) and the rewind button (**Restore this checkpoint**).
+save's folder, `~/.local/state/winvm/saves/<instance>/<save>/`, which
+`winvm show save` names) and the rewind button (**Load This Save**).
 
 The kinds, what makes each, and so what the words say:
 
 | Chip | Kind (CLI) | Made by | Sentence |
 |---|---|---|---|
-| Taken by you | `manual` | New Checkpoint, `winvm save` | You took this one yourself, with New Checkpoint. |
-| Saved while idle | `auto` | the idle watcher (`watch.ts`, `autosave.keep` of them) | Taken automatically while Windows sat idle. |
-| Fresh install | `baseline` | `start`, the first time an instance boots, once the guest is ready (`savecmds.ts`; `rewind` goes back to it) | Taken the first time this machine started, once Windows had finished setting up and before you changed anything. |
-| Saved on suspend | `stow` | `winvm stow`, which the watcher runs after a longer idle and which a later `start` recalls (`savecmds.ts`; the machine then reads Suspended) | Taken when Windows was suspended. |
+| Saved by you | `manual` | New Save, `winvm save` | You made this save yourself, with New Save. |
+| Saved while idle | `auto` | the idle watcher (`watch.ts`, `autosave.keep` of them) | Saved automatically while Windows sat idle. |
+| Fresh install | `baseline` | `start`, the first time an instance boots, once the guest is ready (`savecmds.ts`; `rewind` goes back to it) | Saved the first time this machine started, once Windows had finished setting up and before you changed anything. |
+| Saved on suspend | `stow` | `winvm stow`, which the watcher runs after a longer idle and which a later `start` recalls (`savecmds.ts`; the machine then reads Suspended) | Saved when Windows was suspended. |
 | Test starting point | `golden` | `winvm golden create` once Windows has gone quiet (`golden.ts`) | A quiet moment saved so automated tests can start from the same state every time. |
 
 "Saved while idle" and "Saved on suspend" are what the Automatic filter hides.
 
-- **Restore** (the rewind button) confirms, in two short sentences about
+- **Load This Save** (the rewind button) confirms, in two short sentences about
   *this* machine: while Windows runs or is paused, "This machine goes back to
-  how it was at that moment, and what it's doing now is replaced. Your
-  checkpoints are kept."; while it is off, "This machine starts from how it was
-  at that moment, replacing what is on its disk now."
-  With Cancel, Take Checkpoint First (while Windows runs: it takes "Before
-  restoring …" first, then restores) and **Restore**. No machine is created and
+  how it was at that moment, and what it's doing now is replaced."; while it
+  is off, "This machine starts from how it was at that moment, replacing what
+  is on its disk now."
+  With Cancel, Save First (while Windows runs: it saves "Before
+  loading …" first, then loads) and **Load**. No machine is created and
   no second one runs: `load` quits this machine's QEMU (running or paused, what
-  it held is discarded), puts the checkpoint's disk and memory back and starts
+  it held is discarded), puts the save's disk and memory back and starts
   it again, running, at that moment (`saves.ts` `loadSave`); a stopped machine
-  is simply started from it. Nothing is kept of the present unless Take
-  Checkpoint First is chosen. A waiting "Saved on suspend" checkpoint is spent by
-  any restore. The button is disabled, with the reason (the same one the banner
-  says, in full), for a checkpoint that can't be restored here.
+  is simply started from it. Nothing is kept of the present unless Save
+  First is chosen. A waiting "Saved on suspend" save is spent by
+  any load. The button is disabled, with the reason (the same one the banner
+  says, in full), for a save that can't be loaded here.
 - **Delete…** confirms, destructive: its picture and notes go with it.
-  Fresh install (baseline) and Test starting point (golden) checkpoints can't be deleted
+  Fresh install (baseline) and Test starting point (golden) saves can't be deleted
   here, as `rewind` and tests depend on them, nor can a protected one; the
   button's tooltip says so.
 
-**New Checkpoint** asks for a name. The field's placeholder is the name it
+**New Save** asks for a name. The field's placeholder is the name it
 gets when left empty: the current date and time spelled out as the cards say
 them ("Nov 3, 2026 at 3:30 PM", never "Today"), kept current while the dialog
 is open (it changes on the minute). There is no helper line. Under it,
-**Compress memory (zstd)**, checked: unchecked takes it as mapped-ram, larger
-but faster to restore (its tooltip says so). It applies only to the new
-checkpoint; none is converted. An empty field
-is stored as that text, as the checkpoint's title; its save name (the folder,
+**Compress memory (zstd)**, checked: unchecked stores the memory as mapped-ram, larger
+but faster to load (its tooltip says so). It applies only to the new
+save; none is converted. An empty field
+is stored as that text, as the save's title; its save name (the folder,
 and what `winvm` calls it) is the timestamp `winvm save` uses by default,
 `2026-11-03_15-30-12`. A typed name becomes its title, and a directory-safe
 form of it the save's name. The
-view pulls back to Now and today, Now says "Taking a checkpoint…", and the
+view pulls back to Now and today, Now says "Saving…", and the
 new card flies out of Now into its place, screenshot and all.
 
 **The control bar** floats at the bottom of the window, one compact bar
@@ -635,7 +634,7 @@ folds it; it folds when it loses focus empty, and is out of the Tab order while
 folded. How many match is said to a screen reader. Cards that don't match fade
 while it is open, and choosing one
 flies to it. **Automatic** is an icon filter, pressed when automatic
-checkpoints show: it shows or hides the checkpoints winvm takes by itself
+saves show: it shows or hides the saves winvm makes by itself
 (autosaves and the stow).
 
 **The zoom** (out, 53%, in, show everything) is its own small control in the
@@ -646,34 +645,34 @@ the pointer leaves and the zoom rests. In a window narrower than 820 px it
 stands above the bar instead of beside it. See [`components.md`](components.md)
 → *Zoom control*.
 
-The view's settings (whether automatic checkpoints show, the zoom it was
-left at, and the cards moved, by machine and checkpoint) are in `$XDG_CONFIG_HOME/winvm/settings.json` under
+The view's settings (whether automatic saves show, the zoom it was
+left at, and the cards moved, by machine and save) are in `$XDG_CONFIG_HOME/winvm/settings.json` under
 `"checkpoints"`, read and written by the app (`src-tauri/src/checkpoints.rs`).
 Screenshots come through `checkpoint_image`, which serves only
 `saves/<instance>/<save>/{thumb,screen}.png`, as bytes shown as `blob:`
 URLs (which the CSP already allows). Only the cards in view are drawn and
 only their pictures fetched, four at a time, thumbnails until a card is
-large on screen, so hundreds of checkpoints pan smoothly.
+large on screen, so hundreds of saves pan smoothly.
 
-| Keys (in Checkpoints) | |
+| Keys (in Saves) | |
 |---|---|
-| ⌘⇧T, Esc | back to Windows (Esc first closes Quick Look, New Checkpoint, search or the selection) |
+| ⌘⇧T, Esc | back to Windows (Esc first closes Quick Look, New Save, search or the selection) |
 | ⌘+ ⌘− | zoom in, out |
-| ⌘0 | show every checkpoint |
+| ⌘0 | show every save |
 | arrows (⇧ for more) | pan |
-| ⌥ arrows (⇧ for more) | move the selected checkpoint |
-| ⌘↑ ⌘↓ | the checkpoint older, newer |
-| Space | Quick Look the selected checkpoint |
+| ⌥ arrows (⇧ for more) | move the selected save |
+| ⌘↑ ⌘↓ | the save older, newer |
+| Space | Quick Look the selected save |
 | ⌘F | search |
-| ⌘⌫ | delete the selected checkpoint (it asks first) |
+| ⌘⌫ | delete the selected save (it asks first) |
 
 `bun scripts/build-ui.ts`, then `PLAYWRIGHT_DIR=… node
 scripts/render-checkpoints.mjs` renders it in WebKit against a fake app
-(`tests/render/fake-tauri.js`, 14 checkpoints: manual, automatic, one with no
-picture, and ones that can't be gone back to here because of a different display or QEMU):
+(`tests/render/fake-tauri.js`, 14 saves: manual, automatic, one with no
+picture, and ones that can't be loaded here because of a different display or QEMU):
 the way in and out, the opening view and the bar at rest, the highlights, a card
 dragged and the layout reset, zooms, the timeline, a selection, Quick Look,
-search, the confirmations, New Checkpoint and 400 checkpoints, light and dark.
+search, the confirmations, New Save and 400 saves, light and dark.
 `scripts/render-help.mjs` also photographs this view for two help popovers
 (*What you can do with this Windows machine* under *Disclosure*): when the
 canvas changes, run it again.
