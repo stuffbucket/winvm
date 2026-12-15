@@ -29,10 +29,10 @@ export default defineConfig({
       ],
       customCss: [
         `${appStyles}/tokens.css`,
-        `${appStyles}/fonts.css`,
         "./src/styles/theme.css",
         "./src/styles/tables.css",
         "./src/styles/header.css",
+        "./src/styles/landing.css",
       ],
       sidebar: [{ label: "Overview", link: "/" }, ...docOrder(root)],
     }),
