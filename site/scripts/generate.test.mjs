@@ -8,11 +8,13 @@ import { fileURLToPath } from "node:url"
 import {
   anchorsOf,
   BASE,
+  checkSiteLinks,
   generate,
   PUBLIC_DOCS,
   publicRoutes,
   REPO_URL,
   rewriteTarget,
+  splitFrontmatter,
   splitTitle,
   stripSiteHidden,
 } from "./generate.mjs"
@@ -95,6 +97,46 @@ test("generation emits only the root and public allowlist", () => {
   } finally {
     rmSync(out, { recursive: true, force: true })
   }
+})
+
+test("the home page is the landing hero and sections, then the README", () => {
+  const out = mkdtempSync(join(tmpdir(), "winvm-site-"))
+  try {
+    generate(ROOT, out)
+    const index = readFileSync(join(out, "index.md"), "utf8")
+    const { frontmatter, body } = splitFrontmatter(index)
+    assert.match(frontmatter, /^title: "winvm"$/m)
+    assert.match(frontmatter, /^template: splash$/m)
+    assert.match(frontmatter, /^hero:$/m)
+    assert.ok(body.indexOf("landing-feature") < body.indexOf("## Requirements"))
+    assert.doesNotMatch(body, /It exists to reproduce Windows-only bugs/)
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test("checkSiteLinks reports unknown pages, headings and images", () => {
+  const problems = []
+  checkSiteLinks(
+    [
+      `<a href="${BASE}/setup/#install">`,
+      `<a href="${BASE}/development/">`,
+      `<a href="${BASE}/setup/#nope">`,
+      `<img src="${BASE}/landing/missing.jpg">`,
+      `link: ${BASE}/saves/`,
+    ].join("\n"),
+    {
+      root: ROOT,
+      anchors: new Map([["docs/setup.md", new Set(["install"])]]),
+      source: "landing",
+      problems,
+    },
+  )
+  assert.deepEqual(problems, [
+    "landing: no such file: site/public/landing/missing.jpg",
+    `landing: ${BASE}/development/ is not a public page`,
+    "landing: no heading #nope in docs/setup.md",
+  ])
 })
 
 test("splitTitle extracts the first unfenced level-one heading", () => {

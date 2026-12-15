@@ -29,6 +29,7 @@ export const PUBLIC_DOCS = [
   "gui",
 ]
 const ICON = "apps/viewer/src-tauri/icons/32x32.png"
+const LANDING = "site/landing.md"
 const SITE_HIDE_START = "<!-- site:hide:start -->"
 const SITE_HIDE_END = "<!-- site:hide:end -->"
 
@@ -193,14 +194,41 @@ export function stripSiteHidden(markdown) {
 
 const yamlString = (value) => JSON.stringify(value)
 
-function page({ title, editPath, body, extra = {} }) {
+function page({ title, editPath, body, frontmatter = "" }) {
   const fields = {
     title: yamlString(title),
     editUrl: yamlString(`${REPO_URL}/edit/${REPO_REF}/${editPath}`),
-    ...extra,
   }
   const lines = Object.entries(fields).map(([key, value]) => `${key}: ${value}`)
+  if (frontmatter) lines.push(frontmatter.trimEnd())
   return `---\n${lines.join("\n")}\n---\n\n${body}`
+}
+
+export function splitFrontmatter(source) {
+  const match = source.match(/^---\n([\s\S]*?)\n---\n/)
+  if (!match) return { frontmatter: "", body: source }
+  return { frontmatter: match[1], body: source.slice(match[0].length) }
+}
+
+export function checkSiteLinks(html, { root, anchors, source, problems }) {
+  for (const [, file] of html.matchAll(
+    new RegExp(`src="${BASE}/([^"]+)"`, "g"),
+  ))
+    if (!existsSync(join(root, "site/public", file)))
+      problems.push(`${source}: no such file: site/public/${file}`)
+  const routes = new Set(publicRoutes())
+  for (const [, route, hash] of html.matchAll(
+    new RegExp(`(?:href|link)[=:]\\s*"?${BASE}(/[^"#\\s]*)(#[^"\\s]*)?`, "g"),
+  )) {
+    if (!routes.has(route)) {
+      problems.push(`${source}: ${BASE}${route} is not a public page`)
+      continue
+    }
+    const repoPath =
+      route === "/" ? "README.md" : `docs${route.slice(0, -1)}.md`
+    if (hash && !anchors.get(repoPath)?.has(hash.slice(1)))
+      problems.push(`${source}: no heading ${hash} in ${repoPath}`)
+  }
 }
 
 export function splitTitle(source, fallback) {
@@ -257,10 +285,21 @@ export function generate(root, outDir) {
     })
     if (!isReadme && !publicDocs.has(repoPath)) continue
 
+    const landing = isReadme
+      ? splitFrontmatter(readFileSync(join(root, LANDING), "utf8"))
+      : { frontmatter: "", body: "" }
+    if (isReadme)
+      checkSiteLinks(`${landing.frontmatter}\n${landing.body}`, {
+        root,
+        anchors,
+        source: LANDING,
+        problems,
+      })
     const text = page({
       title,
       editPath: repoPath,
-      body: stripSiteHidden(rewritten),
+      frontmatter: landing.frontmatter,
+      body: landing.body + stripSiteHidden(rewritten),
     })
     const file = join(
       outDir,

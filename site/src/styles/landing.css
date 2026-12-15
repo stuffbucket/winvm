@@ -1,0 +1,184 @@
+[data-has-hero] {
+  --landing-width: 72rem;
+  --landing-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.28);
+}
+
+[data-has-hero] .content-panel .sl-container {
+  max-width: var(--landing-width);
+}
+
+[data-has-hero] .hero {
+  grid-template-columns: 100%;
+  padding-block: clamp(2rem, 6vmin, 4.5rem) 1rem;
+}
+[data-has-hero] .hero .stack {
+  text-align: center;
+}
+[data-has-hero] .hero .stack,
+[data-has-hero] .hero .copy {
+  align-items: center;
+}
+[data-has-hero] .hero h1 {
+  font-family: var(--font-display);
+  letter-spacing: var(--tracking-2xl);
+  font-size: clamp(2.4rem, 5.5vw, 4rem);
+  line-height: 1.05;
+  max-width: 16ch;
+  margin-inline: auto;
+}
+[data-has-hero] .hero .tagline {
+  font-size: clamp(1.05rem, 1.6vw, 1.3rem);
+  max-width: 40rem;
+  margin-inline: auto;
+  color: var(--sl-color-gray-2);
+}
+[data-has-hero] .hero .actions {
+  justify-content: center;
+}
+
+.landing-shot {
+  margin: 0;
+}
+.landing-shot img {
+  vertical-align: top;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-card, 12px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--landing-shadow);
+}
+.landing-shot figcaption {
+  margin-top: 1rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--sl-text-sm);
+}
+.landing-shot--hero {
+  position: relative;
+  max-width: 60rem;
+  margin: 1rem auto 0;
+}
+.landing-shot--hero::before {
+  content: "";
+  position: absolute;
+  inset: 8% 0 -4%;
+  z-index: -1;
+  background: radial-gradient(
+    closest-side,
+    var(--backdrop-glow-accent),
+    transparent
+  );
+  filter: blur(24px);
+}
+
+.landing-stats {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 1px;
+  background: var(--border-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card, 12px);
+  overflow: hidden;
+}
+.landing-stats li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1.5rem 1.25rem;
+  background: var(--surface-base);
+  margin: 0;
+}
+.landing-stats strong {
+  font-family: var(--font-display);
+  font-size: 2.2rem;
+  line-height: 1;
+  color: var(--accent);
+}
+.landing-stats span {
+  color: var(--sl-color-gray-2);
+  font-size: var(--sl-text-sm);
+  line-height: 1.4;
+}
+
+.landing-feature {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(1.5rem, 4vw, 4rem);
+  align-items: center;
+  margin-top: clamp(4rem, 9vw, 7rem);
+}
+.landing-feature:nth-of-type(even) {
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+}
+.landing-feature:nth-of-type(even) .landing-feature__text {
+  order: 2;
+}
+.landing-feature h2 {
+  font-family: var(--font-display);
+  letter-spacing: var(--tracking-2xl);
+  font-size: clamp(1.7rem, 3vw, 2.4rem);
+  line-height: 1.1;
+  color: var(--text-strong);
+  margin: 0 0 1rem;
+}
+.landing-feature p {
+  margin: 0 0 1rem;
+  color: var(--sl-color-gray-2);
+  font-size: 1.05rem;
+  line-height: 1.6;
+}
+.landing-feature p:last-child {
+  margin: 0;
+}
+.landing-feature a {
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: none;
+}
+.landing-feature a:hover {
+  color: var(--link-hover);
+}
+.landing-feature code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--surface-control);
+  border-radius: var(--radius-chip, 4px);
+  padding: 0.1em 0.35em;
+}
+.landing-code {
+  margin: 0 0 1rem;
+  padding: 1rem 1.25rem;
+  overflow-x: auto;
+  border-radius: var(--radius-card, 12px);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  font-size: var(--sl-text-sm);
+  line-height: 1.7;
+}
+.landing-code code {
+  background: none;
+  padding: 0;
+}
+
+@media (max-width: 50rem) {
+  .landing-feature,
+  .landing-feature:nth-of-type(even) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .landing-feature:nth-of-type(even) .landing-feature__text {
+    order: 0;
+  }
+}
+
+.sl-markdown-content .landing-divider {
+  margin: clamp(5rem, 10vw, 8rem) 0 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+[data-has-hero] .sl-markdown-content > :is(.landing-divider ~ *) {
+  max-width: 48rem;
+}
