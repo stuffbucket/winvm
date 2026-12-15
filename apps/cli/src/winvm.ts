@@ -6,6 +6,7 @@ import * as cuacmds from "@winvm/core/cuacmds"
 import * as finder from "@winvm/core/finder"
 import * as follow from "@winvm/core/follow"
 import * as goldens from "@winvm/core/golden"
+import * as help from "@winvm/core/help"
 import {
   ensureCurrent,
   ManagementError,
@@ -52,8 +53,14 @@ if (bunWarning !== null) console.warn(bunWarning)
 
 const [, , sub, ...rawArgs] = process.argv
 const args = parseArgs(rawArgs)
-if (sub !== undefined && !commands.COMMANDS.has(sub)) {
-  console.error(commands.USAGE)
+if (sub === undefined || sub === "help" || sub === "--help" || sub === "-h")
+  process.exit(
+    help.helpCmd(sub === "help" ? args.positional : [], args.flags.has("all")),
+  )
+if (args.flags.has("help") && sub !== "ui")
+  process.exit(help.helpCmd([sub, ...args.positional], false))
+if (!commands.COMMANDS.has(sub)) {
+  console.error(help.unknownCommand(sub))
   process.exit(2)
 }
 const object = objectOf(sub, args.positional[0])
@@ -61,7 +68,7 @@ if (object !== null && typeof object === "object") {
   console.error(`::error::${object.error}`)
   process.exit(2)
 }
-const command = object === null ? sub : `${sub ?? ""} ${object}`
+const command = object === null ? sub : `${sub} ${object}`
 
 const operation = operationFor(sub, args)
 const serviceOp = isServiceOp(operation) ? operation : null
@@ -111,7 +118,6 @@ if (sweep === "later") finder.cleanStaleLater(instanceName(args))
 else if (sweep === "now") finder.cleanStale(instanceName(args))
 
 if (
-  command !== undefined &&
   reconcile.shouldReconcileVerb(command, process.env, instanceName(args)) &&
   !(sub === "files" && args.positional[0]?.startsWith("_") === true)
 ) {
@@ -127,7 +133,7 @@ if (
 }
 
 let exitCode: number
-switch (sub ?? "") {
+switch (sub) {
   case "doctor":
     exitCode = await commands.doctor(args.flags.has("json"))
     break
@@ -382,13 +388,8 @@ switch (sub ?? "") {
   case "mcp":
     exitCode = await mcpcmds.mcpCmd(args)
     break
-  case "help":
-  case "--help":
-    console.log(commands.USAGE)
-    exitCode = 0
-    break
   default:
-    console.error(commands.USAGE)
+    console.error(help.unknownCommand(sub))
     exitCode = 2
     break
 }
