@@ -2,19 +2,20 @@
 
 ## [0.1.7](https://github.com/stuffbucket/winvm/compare/v0.1.6...v0.1.7) (2026-12-15)
 
-
 ### Features
 
-* **cli:** list and manage saves with verb-object commands ([4152e2f](https://github.com/stuffbucket/winvm/commit/4152e2fcac5419dde8a278093744ea697a26a777))
-* **cli:** list and manage saves with verb-object commands ([792645e](https://github.com/stuffbucket/winvm/commit/792645ea711ce14e7b47c4465ddd13e94ff36007))
-* **viewer:** call checkpoints saves in the app ([9bcc0de](https://github.com/stuffbucket/winvm/commit/9bcc0de7cfaa1249c8efb0f4fab06e651ee03ff1))
-* **viewer:** call checkpoints saves in the app ([beee948](https://github.com/stuffbucket/winvm/commit/beee94899dcdb4894e2de36e2f7ea03f3be2ec6a))
-
+* The CLI uses verb-object commands for lists and saves: `winvm list` (instances and images), `list saves`, `list snapshots`, `show save`, `edit save`, `protect save`, `unprotect save` and `delete save`. Objects accept the singular or plural ([4152e2f](https://github.com/stuffbucket/winvm/commit/4152e2fcac5419dde8a278093744ea697a26a777)).
+* The app uses the same words as the CLI. Checkpoints are now saves: the Saves button and view, New Save, Load This Save, Protect Save, Save Now in the Machine menu, and automatic saves in Settings. Help topics and their screenshots match ([9bcc0de](https://github.com/stuffbucket/winvm/commit/9bcc0de7cfaa1249c8efb0f4fab06e651ee03ff1)).
 
 ### Bug Fixes
 
-* **cli:** unknown commands print usage and do nothing else ([7113d3a](https://github.com/stuffbucket/winvm/commit/7113d3a5aaf691dfaf0f9c19b48d40ebf6e41529))
-* **cli:** unknown commands print usage and do nothing else ([7040687](https://github.com/stuffbucket/winvm/commit/7040687a293384055429eaea657cb9913c23247a))
+* `winvm save` takes at most one name. `winvm save rm before-install` used to create a save named `rm`; it now fails and creates nothing ([4152e2f](https://github.com/stuffbucket/winvm/commit/4152e2fcac5419dde8a278093744ea697a26a777)).
+* An unknown command prints usage and exits 2 without doing anything else. A typo used to unmount stale Finder shares on the `default` instance before printing usage ([7113d3a](https://github.com/stuffbucket/winvm/commit/7113d3a5aaf691dfaf0f9c19b48d40ebf6e41529)).
+
+### Compatibility
+
+* `winvm ls`, `winvm saves` (with `rm`, `path`, `protect` and `note`) and `winvm snapshots` are removed, with no aliases. Scripts that call them need the commands above.
+* Saves, snapshots, images and instances on disk are unchanged. The pinned QEMU runtime stays at 11.1.2-2.
 
 ## [0.1.6](https://github.com/stuffbucket/winvm/compare/v0.1.5...v0.1.6) (2026-12-10)
 
