@@ -15,7 +15,7 @@ const labels = new Map(
 describe("native text encoding", () => {
   test.each([
     ["rename-window", "Rename Window…"],
-    ["checkpoints", "Checkpoints…"],
+    ["checkpoints", "Saves…"],
     ["check-updates", "Check for Updates…"],
     ["install-cli", "Install Command Line Tool…"],
   ])(

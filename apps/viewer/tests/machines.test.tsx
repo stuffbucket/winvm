@@ -424,7 +424,7 @@ describe("Delete…", () => {
     )
     const text = document.body.textContent
     expect(text).toContain("deletes Build box's disk")
-    expect(text).toContain("Its checkpoints go too, unless you keep them")
+    expect(text).toContain("Its saves go too, unless you keep them")
     expect(text).toContain("turned off first")
     click(
       document.querySelector('input[name="keep-saves"]') as HTMLInputElement,

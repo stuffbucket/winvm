@@ -38,7 +38,7 @@ const checkpoints = async (app: App): Promise<void> => {
 
 const card = (name: string) => async (app: App) => {
   await checkpoints(app)
-  await press(app, /^Show all checkpoints/)
+  await press(app, /^Show all saves/)
   await pause(CAMERA_MS)
   await clickOn(app, `.checkpoint[data-name="${name}"] .checkpoint__hit`)
 }
@@ -194,24 +194,24 @@ export const SettingsHardware = scenario("Settings, hardware", {
   shows: ".settings-dialog .number-field",
 })
 
-export const Checkpoints = scenario("Checkpoints", { steps: checkpoints })
+export const Checkpoints = scenario("Saves", { steps: checkpoints })
 
-export const CheckpointSelected = scenario("Checkpoint selected", {
+export const CheckpointSelected = scenario("Selected save", {
   steps: card("office-installed"),
 })
 
-export const CheckpointIncompatible = scenario("Checkpoint incompatible", {
+export const CheckpointIncompatible = scenario("Incompatible save", {
   steps: card("old-display"),
 })
 
-export const CheckpointRestore = scenario("Checkpoint restore confirm", {
+export const CheckpointRestore = scenario("Load confirm", {
   steps: async (app) => {
     await card("office-installed")(app)
-    await press(app, "Restore this checkpoint")
+    await press(app, "Load This Save")
   },
 })
 
-export const CheckpointQuickLook = scenario("Checkpoint quick look", {
+export const CheckpointQuickLook = scenario("Quick look at a save", {
   steps: async (app) => {
     await card("office-installed")(app)
     await keys(app, " ")
@@ -219,14 +219,14 @@ export const CheckpointQuickLook = scenario("Checkpoint quick look", {
   },
 })
 
-export const CheckpointDelete = scenario("Checkpoint delete confirm", {
+export const CheckpointDelete = scenario("Delete save confirm", {
   steps: async (app) => {
     await card("old-display")(app)
     await press(app, "Delete…")
   },
 })
 
-export const CheckpointSearch = scenario("Checkpoint search", {
+export const CheckpointSearch = scenario("Saves search", {
   steps: async (app) => {
     await checkpoints(app)
     await keys(app, "{Meta>}f{/Meta}")
@@ -235,19 +235,19 @@ export const CheckpointSearch = scenario("Checkpoint search", {
   },
 })
 
-export const CheckpointNew = scenario("New checkpoint", {
+export const CheckpointNew = scenario("New save", {
   steps: async (app) => {
     await checkpoints(app)
-    await press(app, "New Checkpoint")
+    await press(app, "New Save")
   },
 })
 
-export const CheckpointsMany = scenario("Checkpoints, hundreds", {
+export const CheckpointsMany = scenario("Saves, hundreds", {
   query: { state: "running", many: "400" },
   steps: checkpoints,
 })
 
-export const CheckpointsNoPictures = scenario("Checkpoints, no pictures", {
+export const CheckpointsNoPictures = scenario("Saves, no pictures", {
   query: { state: "running", pictures: "none" },
   steps: checkpoints,
 })
@@ -344,7 +344,7 @@ export const HelpSave = scenario("Help, save", {
   steps: topic(2),
 })
 
-export const HelpRestore = scenario("Help, restore", {
+export const HelpRestore = scenario("Help, load", {
   page: "help",
   query: { state: "stopped" },
   ready: ".abilities",

@@ -49,7 +49,7 @@ const open = async (scheme, query = "", reducedMotion = "no-preference") => {
   )
   await page.waitForSelector(".machine-picker")
   await page.evaluate(() => window.__fakeScreen())
-  await page.getByRole("button", { name: "Checkpoints", exact: true }).focus()
+  await page.getByRole("button", { name: "Saves", exact: true }).focus()
   await page.keyboard.press("Enter")
   await page.waitForSelector('.checkpoints[data-phase="open"]')
   assert.equal(await page.evaluate(() => window.__presentation), true)
@@ -123,7 +123,7 @@ try {
     )
     assert.equal(
       await page
-        .getByRole("button", { name: "Checkpoints", exact: true })
+        .getByRole("button", { name: "Saves", exact: true })
         .evaluate((el) => el === document.activeElement),
       true,
     )

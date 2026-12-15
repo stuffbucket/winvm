@@ -459,7 +459,7 @@ describe("the tab", () => {
     expect(stored(w)?.list[0]?.name).toBe("Yesterday's runs")
     expect(
       document.querySelector('[role="group"]')?.getAttribute("aria-label"),
-    ).toBe("Section: Yesterday's runs, no checkpoints")
+    ).toBe("Section: Yesterday's runs, no saves")
   })
 
   it("is edited by a click on the tab (without a drag), and by Return or F2 on the focused section", async () => {
@@ -565,9 +565,7 @@ describe("what is in a section", () => {
       "c",
       "d",
     ])
-    expect(group.getAttribute("aria-label")).toBe(
-      "Section: Section, 3 checkpoints",
-    )
+    expect(group.getAttribute("aria-label")).toBe("Section: Section, 3 saves")
     expect(stored(w)?.members.a).toBeUndefined()
     const s = sections()[0] as Sec
     const c = cardBox("c")
@@ -664,7 +662,7 @@ describe("what is in a section", () => {
     expect(stored(w)?.members.d?.section).toBe(s.id)
     expect(
       document.querySelector('[role="group"]')?.getAttribute("aria-label"),
-    ).toContain("1 checkpoint")
+    ).toContain("1 save")
     const inside = cardBox("d")
     expect(inside.x).toBeGreaterThanOrEqual(s.x)
     expect(inside.x + inside.w).toBeLessThanOrEqual(s.x + s.w)
@@ -675,7 +673,7 @@ describe("what is in a section", () => {
     expect(parseSettings(w.store.value).layouts[INSTANCE]?.d).toBeDefined()
     expect(
       document.querySelector('[role="group"]')?.getAttribute("aria-label"),
-    ).toContain("no checkpoints")
+    ).toContain("no saves")
   })
 
   it("is decided on the drop only: a card dragged across a section but dropped outside is not in it", async () => {
@@ -1001,7 +999,7 @@ describe("removing a section", () => {
       ".section__remove",
     ) as HTMLButtonElement
     expect(button.getAttribute("aria-label")).toBe("Remove section")
-    expect(button.title).toContain("checkpoints stay")
+    expect(button.title).toContain("saves stay")
     await click(button)
     expect(sections()).toHaveLength(0)
   })
@@ -1027,9 +1025,7 @@ describe("the keys", () => {
     const { s } = await focused()
     expect(s.el.getAttribute("role")).toBe("group")
     expect(s.el.getAttribute("tabindex")).toBe("0")
-    expect(s.el.getAttribute("aria-label")).toBe(
-      "Section: Section, no checkpoints",
-    )
+    expect(s.el.getAttribute("aria-label")).toBe("Section: Section, no saves")
   })
 
   it("orders sections in reading order: top to bottom, then left to right", async () => {
@@ -1151,11 +1147,9 @@ describe("kept", () => {
     expect(runs).toMatchObject({ x: -1200, y: -912, w: 480, h: 432 })
     expect(cardBox("c")).toMatchObject({ x: -1176, y: -888 })
     expect(cardBox("d")).toMatchObject({ x: -1000, y: -888 })
-    expect(runs.el.getAttribute("aria-label")).toBe(
-      "Section: Runs, 2 checkpoints",
-    )
+    expect(runs.el.getAttribute("aria-label")).toBe("Section: Runs, 2 saves")
     expect(all.find((s) => s.id === "s2")?.el.getAttribute("aria-label")).toBe(
-      "Section: Notes, no checkpoints",
+      "Section: Notes, no saves",
     )
   })
 

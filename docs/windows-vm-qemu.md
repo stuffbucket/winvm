@@ -223,8 +223,8 @@ unprotecting first or the explicit
 target. An unreadable manifest fails closed. Bulk destroy keeps all saves when
 any is protected or unreadable; prune skips such scratch instances. Stow cannot
 be protected because its one-shot consumption/supersession is part of start,
-load and reset. The app offers protection in checkpoint properties, and shows
-the existing zstd/mapped/raw memory format. New checkpoints choose zstd or
+load and reset. The app offers protection in a save's properties, and shows
+the existing zstd/mapped/raw memory format. New saves choose zstd or
 mapped-ram at creation; no relabelling or offline conversion is attempted.
 
 **Baseline.** The first `start` of an instance saves `baseline`, but only after

@@ -18,7 +18,7 @@ exercised for this audit (2026-11-04).
   channel hidden behind a missing checkbox.
 - Settings reuses the existing CPU/memory controls and reports disk capacity
   and shared NAT addresses. Hardware changes apply at the next cold boot;
-  restoring a checkpoint uses its recorded hardware.
+  loading a save uses its recorded hardware.
 - Pause, Sleep/Wake and suspended-to-disk sessions are winvm policies, not
   Windows S3/Modern Standby. Sleep locks Windows before pausing QEMU; memory
   remains on the Mac. Stow saves a session and exits QEMU. Settings controls

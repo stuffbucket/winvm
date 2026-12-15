@@ -74,7 +74,7 @@ don't dance.
   buttons, messages. **No ALL CAPS** anywhere (too marketing).
 - **Title Case for menu items**, as macOS menus are: the native menu
   ("New Terminal Tab", "Capture Keyboard", "Rename Window…") and the
-  app's own menus ("Take a Checkpoint Now").
+  app's own menus ("Save Now").
 - Proper nouns keep their case in either ("Windows", "PowerShell 7").
 - A few strings outside menus are still Title Case and are the
   exception, not the rule: the close dialog's "Leave Running" and "Shut

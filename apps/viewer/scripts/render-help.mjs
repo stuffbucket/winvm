@@ -196,7 +196,7 @@ async function filesPicture(scheme) {
 
 async function checkpointPictures(scheme) {
   const page = await checkpointsView(scheme)
-  await page.getByRole("button", { name: "New Checkpoint" }).click()
+  await page.getByRole("button", { name: "New Save" }).click()
   await page.keyboard.type("Before the driver update")
   await wait(500)
   await picture(page, "save-new", scheme)

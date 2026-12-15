@@ -36,10 +36,10 @@ winvm clock                      # the guest's clock offset, and fix it
 - **Formats.** The default is compressed with zstd. `--fast` uses QEMU's
   mapped-ram format: larger, but much faster to load. Use it
   for a save you load over and over. `load` reads either, and still reads legacy
-  raw streams. The app's New Checkpoint form offers **Compress memory (zstd)**,
+  raw streams. The app's New Save form offers **Compress memory (zstd)**,
   on by default; turning it off uses the existing mapped-ram format, not a new
-  compression format. Properties shows how an existing checkpoint's memory is
-  stored. This does not convert an existing checkpoint: mapped-ram files cannot
+  compression format. Properties shows how an existing save's memory is
+  stored. This does not convert an existing save: mapped-ram files cannot
   simply be compressed and relabelled as zstd migration streams.
 - **Compatibility.** A save loads only into the same virtual hardware, image,
   firmware and QEMU version. `list saves` shows which ones still load, and `load`
@@ -76,9 +76,9 @@ winvm clock                      # the guest's clock offset, and fix it
   back, and starts QEMU again from the save's memory. Windows ends up running
   at that moment, even if it was paused. A stopped machine is simply started
   from the save. Nothing keeps the present first: do that with `save`. (The
-  app's Restore confirmation offers "Save Current First", which takes a
-  checkpoint of the running machine and then loads.) Loading also discards a
-  waiting `stow`, since the next `start` would otherwise replace what you loaded.
+  app's Load confirmation offers Save First, which saves the running machine
+  and then loads.) Loading also discards a waiting `stow`, since the next
+  `start` would otherwise replace what you loaded.
 - **Size.** `list saves` shows `bytes`: the memory file plus the disk copy's
   allocated blocks plus the firmware variables. That is what the save takes on
   your Mac's disk, but the disk copies are APFS clones that share blocks with
@@ -118,7 +118,7 @@ winvm config -i dev-x autosave.enabled=true autosave.idleMinutes=10 autosave.kee
 winvm config -i dev-x autosave.enabled=false
 ```
 
-Protect a checkpoint in its properties panel to retain that exact moment.
+In the app, Protect Save in a save's properties panel retains that exact moment.
 Protected automatic saves are **additional to** the retention count: keeping
 five means five unprotected autosaves plus every protected one. Rotation never
 removes manual, baseline, golden or stow saves. Unprotecting an automatic save
@@ -133,14 +133,14 @@ winvm delete save -i dev-x before-install --force # explicitly delete even when 
 Without `--force`, deletion refuses protected saves and keeps their notes.
 The app requires unprotecting before its ordinary Delete confirmation. Saving
 or cloning over a protected name also refuses; `save --force` only skips the
-readiness check, never bypasses protection. Rename the new checkpoint or
-unprotect the old one first. Protection does not prevent loading a checkpoint,
+readiness check, never bypasses protection. Rename the new save or
+unprotect the old one first. Protection does not prevent loading a save,
 change its compatibility, or call into Windows: it works with the machine
 stopped or running. A damaged manifest is not assumed unprotected; explicit
 `delete save --force` can remove a damaged save.
 
 The `stow` save is a one-shot suspended session, consumed on recall and discarded
-when superseded. It cannot be protected. Take a separately named checkpoint
+when superseded. It cannot be protected. Make a separately named save
 before suspending if that moment should be retained. This keeps the existing
 start/load/reset behaviour unchanged.
 

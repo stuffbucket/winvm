@@ -8,7 +8,7 @@ const VARIANTS = ["primary", "secondary", "ghost", "destructive"] as const
 const meta = {
   title: "Components/Button",
   component: Button,
-  args: { children: "Take Checkpoint", variant: "primary", size: "md" },
+  args: { children: "New Save", variant: "primary", size: "md" },
   argTypes: {
     variant: { control: "inline-radio", options: VARIANTS },
     size: { control: "inline-radio", options: ["md", "sm"] },
@@ -52,7 +52,7 @@ export const AllVariants: Story = {
           </Button>
           <Button variant="secondary">
             <Icon name="history" />
-            Checkpoints
+            Saves
           </Button>
           <Button variant="ghost">
             <Icon name="folder" />

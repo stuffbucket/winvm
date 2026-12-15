@@ -71,7 +71,7 @@ export const SessionMissed = story("macOS stopped waiting", (m) => ({
   session: { kind: "missed" },
 }))
 
-export const WaitingForOperation = story("Waiting for a checkpoint", (m) => ({
+export const WaitingForOperation = story("Waiting for a save", (m) => ({
   state: {
     kind: "waiting",
     machine: m,

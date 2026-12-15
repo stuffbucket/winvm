@@ -155,7 +155,7 @@ for (const scheme of ["dark", "light"]) {
 
   await page.keyboard.press("Meta+0")
   await wait(900)
-  await page.getByRole("button", { name: "New Checkpoint" }).click()
+  await page.getByRole("button", { name: "New Save" }).click()
   await wait(300)
   const placeholder = await page
     .locator("#checkpoint-new-title")
