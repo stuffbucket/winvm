@@ -158,6 +158,10 @@ export function formatFlag(
 }
 
 export async function save(args: Args): Promise<number> {
+  if (args.positional.length > 1)
+    return fail(
+      `winvm save takes at most one name, got "${args.positional.join(" ")}"`,
+    )
   const name = instanceName(args)
   const saveName = args.positional[0] ?? saves.defaultName(new Date())
   const err = nameError(saveName)
@@ -233,18 +237,11 @@ export async function load(args: Args): Promise<number> {
   return code
 }
 
-export async function savesCmd(args: Args): Promise<number> {
-  const sub = args.positional[0]
-  if (sub === "rm") return await removeCmd(args)
-  if (sub === "protect" || sub === "unprotect")
-    return await protectCmd(args, sub === "protect")
-  return list(args)
-}
-
-async function removeCmd(args: Args): Promise<number> {
+export async function removeCmd(args: Args): Promise<number> {
   const name = instanceName(args)
   const target = args.positional[1]
-  if (target === undefined) return fail("usage: winvm saves rm <name>")
+  if (target === undefined)
+    return fail("usage: winvm delete save [-i name] <save> [--force]")
   const err = nameError(target)
   if (err !== null) return fail(err)
   if (!existsSync(saves.saveDir(name, target)))
@@ -266,12 +263,15 @@ async function removeCmd(args: Args): Promise<number> {
   }
 }
 
-async function protectCmd(args: Args, protect: boolean): Promise<number> {
+export async function protectCmd(
+  args: Args,
+  protect: boolean,
+): Promise<number> {
   const name = instanceName(args)
   const target = args.positional[1]
   if (target === undefined)
     return fail(
-      `usage: winvm saves ${protect ? "protect" : "unprotect"} <name>`,
+      `usage: winvm ${protect ? "protect" : "unprotect"} save [-i name] <save> [--json]`,
     )
   try {
     const m = await saves.setSaveProtection(name, target, protect)
@@ -286,8 +286,6 @@ async function protectCmd(args: Args, protect: boolean): Promise<number> {
 
 export function list(args: Args): number {
   const name = instanceName(args)
-  if (args.positional[0] === "note") return note(args)
-  if (args.positional[0] === "path") return pathOf(name, args)
   const rows = saves.listSaves(name)
   const report = saves.savesReport(
     rows,
@@ -330,21 +328,46 @@ export function list(args: Args): number {
   return 0
 }
 
-function pathOf(name: string, args: Args): number {
+export function show(args: Args): number {
+  const name = instanceName(args)
   const target = args.positional[1]
   if (target === undefined)
-    return fail("usage: winvm saves path [-i name] <save> [--json]")
+    return fail("usage: winvm show save [-i name] <save> [--json]")
   const bad = nameError(target)
   if (bad !== null) return fail(bad)
   if (!saves.hasSave(name, target))
     return fail(`instance "${name}" has no save "${target}"`)
-  const dir = saves.saveDir(name, target)
-  console.log(args.flags.has("json") ? JSON.stringify({ path: dir }) : dir)
+  const path = saves.saveDir(name, target)
+  let n: notes.Note | null
+  try {
+    n = notes.readNote(name, target)
+  } catch (error) {
+    return fail(msg(error))
+  }
+  if (args.flags.has("json")) {
+    console.log(
+      JSON.stringify(
+        {
+          path,
+          title: n?.title ?? null,
+          text: n?.text ?? "",
+          tags: n?.tags ?? [],
+          updatedAt: n?.updatedAt ?? null,
+        },
+        null,
+        2,
+      ),
+    )
+    return 0
+  }
+  console.log(`path:  ${path}`)
+  if (n === null) console.log(`save "${target}" has no note`)
+  else printNote(n)
   return 0
 }
 
 const NOTE_USAGE =
-  "usage: winvm saves note [-i name] <save> [--title T] [--text TEXT|-] [--tags a,b,c] [--clear] [--json]"
+  "usage: winvm edit save [-i name] <save> [--title T] [--text TEXT|-] [--tags a,b,c] [--clear] [--json]"
 
 const readStdin = (): string => readFileSync(0, "utf8")
 
@@ -648,8 +671,8 @@ export async function recallStow(
       console.warn(
         devices
           ? `warning: the stow save was taken before winvm added the shared folder and clipboard devices and cannot be recalled; ` +
-              `booting instead, so Windows starts afresh from its disk (the stow is kept — \`winvm saves -i ${name}\`)`
-          : `warning: the stow save no longer matches this VM's hardware; booting instead (it is kept — \`winvm saves -i ${name}\`)`,
+              `booting instead, so Windows starts afresh from its disk (the stow is kept — \`winvm list saves -i ${name}\`)`
+          : `warning: the stow save no longer matches this VM's hardware; booting instead (it is kept — \`winvm list saves -i ${name}\`)`,
       )
       return null
     }

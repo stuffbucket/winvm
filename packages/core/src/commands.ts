@@ -848,7 +848,7 @@ export async function rewind(args: Args): Promise<number> {
   if (!qemu.isRunning(p)) {
     if (!snapshot.has(p, tag)) {
       console.error(
-        `::error::instance "${name}" has no snapshot "${tag}" — \`winvm snapshots -i ${name}\``,
+        `::error::instance "${name}" has no snapshot "${tag}" — \`winvm list snapshots -i ${name}\``,
       )
       return 1
     }
@@ -1849,7 +1849,7 @@ export const USAGE =
   "  build --iso <win11.iso>       build a base image (once, ~20 min)\n" +
   "        [--payload <dir>] [--bun <version>] [--image <name>]\n" +
   "  adopt <disk.qcow2>            adopt an installed disk as a base image\n" +
-  "  ls                            images and instances, with disk usage (--json: names only)\n" +
+  "  list    [--json]              images and instances, with disk usage (--json: names only)\n" +
   "  create  [-i name] [--image NAME]   a new instance from an image, not started\n" +
   "  start   [-i name] [--ephemeral] [--no-autosave] [--boot] [--no-watch]\n" +
   "                                recalls a stow save if present (--boot: discard it, boot cold)\n" +
@@ -1881,12 +1881,13 @@ export const USAGE =
   "  save    [-i name] [name] [--fast | --format zstd|mapped|raw]  save the running guest to files (default: compressed zstd)\n" +
   "  load    [-i name] [name] [--no-watch]  load a save, running or stopped (default: the newest)\n" +
   "                                into a stopped instance it starts the watcher, like start\n" +
-  "  saves   [-i name] [rm <name> [--force]] [--json]  list saves (kind, format, protection, size, compatible), or delete one\n" +
-  "  saves path [-i name] <save> [--json]  the save's folder, as an absolute path\n" +
-  "  saves protect|unprotect [-i name] <save> [--json]  prevent reclamation/replacement; protected deletion needs rm --force\n" +
-  "  saves note [-i name] <save> [--title T] [--text TEXT|-] [--tags a,b,c] [--clear] [--json]\n" +
-  "                                show a save's note, or set it (--text - reads stdin;\n" +
+  "  list saves [-i name] [--json]  saves: kind, format, protection, size, compatible\n" +
+  "  show save [-i name] <save> [--json]  a save's note and its folder, as an absolute path\n" +
+  "  edit save [-i name] <save> [--title T] [--text TEXT|-] [--tags a,b,c] [--clear] [--json]\n" +
+  "                                set a save's note (--text - reads stdin;\n" +
   "                                --text=<markdown> is the safe form when it may start with -)\n" +
+  "  protect|unprotect save [-i name] <save> [--json]  prevent reclamation/replacement\n" +
+  "  delete save [-i name] <save> [--force]  delete a save and its note (--force: even protected)\n" +
   "  golden  create|reset [-i name] [--name golden]  settled mapped-ram save; reset to it in ~1 s\n" +
   "  pause | resume [-i name]      freeze / unfreeze the guest (resume fixes its clock)\n" +
   "  sleep | wake [-i name]        lock Windows, then freeze it as asleep / resume it\n" +
@@ -1939,7 +1940,7 @@ export const USAGE =
   "  mcp install|uninstall claude-code|claude-desktop [-i name] [--json]   add it to Claude, or take it out\n" +
   "  mcp status [-i name] [--json] whether Claude Code and Claude Desktop have it\n" +
   "  timemachine [--yes]           exclude the VM files from Time Machine backups\n" +
-  "  snapshots [-i name]           list them\n" +
+  "  list snapshots [-i name]      the snapshots of an instance\n" +
   "  reset   [-i name]             discard changes, back to the base image\n" +
   "  rmi <image> [--force]         remove a base image (undoes its read-only seal)\n" +
   "  prune [--media]               drop leftover build scratch instances, and cached media\n" +

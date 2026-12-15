@@ -466,7 +466,6 @@ export async function afterUp(
 const NO_SWEEP = [
   "help",
   "--help",
-  "ls",
   "list",
   "doctor",
   "version",
@@ -483,8 +482,13 @@ const NO_SWEEP = [
 
 const LOOK_ONLY = [
   "info",
-  "saves",
-  "snapshots",
+  "list save",
+  "list snapshot",
+  "show save",
+  "edit save",
+  "protect save",
+  "unprotect save",
+  "delete save",
   "config",
   "screenshot",
   "mcp",

@@ -254,7 +254,13 @@ export function CheckpointCanvas(p: CheckpointCanvasProps): JSX.Element {
       landing?: (got: Checkpoint[]) => void,
     ): Promise<Checkpoint[] | null> => {
       try {
-        const out = await winvm("saves", "-i", props.current.instance, "--json")
+        const out = await winvm(
+          "list",
+          "saves",
+          "-i",
+          props.current.instance,
+          "--json",
+        )
         const got = parseSaves(out.stdout)
         if (got === null) {
           setListError(outputText(out) || t("checkpoints.listFailed"))
@@ -873,8 +879,8 @@ export function CheckpointCanvas(p: CheckpointCanvasProps): JSX.Element {
   const writeTitle = async (name: string, title: string): Promise<void> => {
     if (title.trim() === "" || title.trim() === name) return
     await winvm(
-      "saves",
-      "note",
+      "edit",
+      "save",
       "-i",
       props.current.instance,
       name,
@@ -1022,7 +1028,13 @@ export function CheckpointCanvas(p: CheckpointCanvasProps): JSX.Element {
       return
     setWorking({ on: name, label: t("checkpoints.deleting") })
     try {
-      const out = await winvm("saves", "-i", props.current.instance, "rm", name)
+      const out = await winvm(
+        "delete",
+        "save",
+        "-i",
+        props.current.instance,
+        name,
+      )
       if (out.code !== 0) {
         setStatus({
           tone: "error",
@@ -1058,8 +1070,8 @@ export function CheckpointCanvas(p: CheckpointCanvasProps): JSX.Element {
     setStatus(null)
     try {
       const out = await winvm(
-        "saves",
         value ? "protect" : "unprotect",
+        "save",
         "-i",
         props.current.instance,
         name,
@@ -1086,8 +1098,8 @@ export function CheckpointCanvas(p: CheckpointCanvasProps): JSX.Element {
     noteQueue.current = noteQueue.current.then(async () => {
       try {
         const out = await winvm(
-          "saves",
-          "note",
+          "edit",
+          "save",
           "-i",
           props.current.instance,
           name,

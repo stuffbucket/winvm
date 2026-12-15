@@ -426,10 +426,10 @@ export async function showCheckpointInFinder(
   instance: string,
   name: string,
 ): Promise<void> {
-  const out = await winvm("saves", "-i", instance, "path", name, "--json")
+  const out = await winvm("show", "save", "-i", instance, name, "--json")
   if (out.code !== 0)
     throw new Error(
-      outputText(out) || `winvm saves path exited ${String(out.code)}`,
+      outputText(out) || `winvm show save exited ${String(out.code)}`,
     )
   const { path } = JSON.parse(out.stdout) as { path: string }
   await openFolder(path)

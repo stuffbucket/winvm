@@ -23,7 +23,7 @@ winvm snapshot ready                 # or take your own checkpoint
 winvm reset                          # discard everything, back to the base image
 winvm stop
 
-winvm ls                             # images, instances and media, with a total
+winvm list                           # images, instances and media, with a total
 winvm prune                          # remove leftover build scratch instances
 winvm rmi <image>                    # remove a base image
 ```
@@ -177,7 +177,7 @@ elsewhere.
 
 ## Saves: the machine as files
 
-The verbs are `winvm save` / `load` / `saves` / `stow` / `pause` / `resume`.
+The verbs are `winvm save` / `load` / `list saves` / `stow` / `pause` / `resume`.
 See `saves.ts` for the format and `savecmds.ts` for the verbs. A save is a
 directory under `$WINVM_HOME/saves/<instance>/<name>/`:
 
@@ -212,14 +212,14 @@ code image; and the runtime's QEMU version and patch set. `load` refuses a
 mismatch and names the part that changed.
 
 **Protection.** `protected: true` is additive retention metadata, not part of
-`compat`. Old manifests without it remain unprotected. `saves protect` and
-`unprotect` atomically update only the manifest, under the same per-instance
+`compat`. Old manifests without it remain unprotected. `protect save` and
+`unprotect save` atomically update only the manifest, under the same per-instance
 lifecycle lease as save, load and rotation, with no guest calls. Reclamation
 excludes protected saves and never counts them against `autosave.keep`.
 Rotation rechecks sampled victims after acquiring the lease, so a save protected
-in the meantime is retained. `saves rm` takes the lease too. Deletion requires
+in the meantime is retained. `delete save` takes the lease too. Deletion requires
 unprotecting first or the explicit
-`saves rm --force`; replacement by save or clone always refuses a protected
+`delete save --force`; replacement by save or clone always refuses a protected
 target. An unreadable manifest fails closed. Bulk destroy keeps all saves when
 any is protected or unreadable; prune skips such scratch instances. Stow cannot
 be protected because its one-shot consumption/supersession is part of start,
@@ -737,7 +737,7 @@ socket path is per instance, and `hardwareArgs` blanks `path=` values.
 virtiofsd serves the chosen folder, or `<instance>/share-empty` (read-only)
 when none is chosen, so adding, changing or removing a share leaves the hash
 alone. The devices themselves changed it **once**: saves of virtio-gpu
-instances taken before them do not load. `start`, `saves` ("no (before the
+instances taken before them do not load. `start`, `list saves` ("no (before the
 shared folder)"), `load` and the stow recall name those saves
 (`saves.strandedByDevices`), as `display` names the saves a device switch
 strands (now only saves without a recorded display). A stowed machine whose

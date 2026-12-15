@@ -107,7 +107,7 @@ function install(init: Partial<Fake> = {}): Fake {
       else fake.notes.set(instance, text)
       return ok(null)
     }
-    if (verb === "saves") return ok(fake.saves)
+    if (verb === "list" && rest[0] === "saves") return ok(fake.saves)
     return Promise.reject(new Error(`unexpected winvm ${String(verb)}`))
   }
   Object.assign(window, { __TAURI__: { core: { invoke } } })

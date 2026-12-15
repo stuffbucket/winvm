@@ -28,7 +28,7 @@ import {
   removeNotes,
   writeNote,
 } from "../src/notes"
-import { list, note, savesCmd } from "../src/savecmds"
+import { list, note, removeCmd, show } from "../src/savecmds"
 import { removeAllSaves, removeSave, saveDir } from "../src/saves"
 
 const VARS = ["WINVM_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"] as const
@@ -199,8 +199,8 @@ describe("notes follow their saves", () => {
   })
 })
 
-describe("winvm saves note", () => {
-  const run = (...argv: string[]): number => list(parseArgs(["note", ...argv]))
+describe("winvm edit save", () => {
+  const run = (...argv: string[]): number => note(parseArgs(["save", ...argv]))
 
   it("says there is no note, as text or JSON null", () => {
     makeSave("dev", "clean")
@@ -251,7 +251,7 @@ describe("winvm saves note", () => {
     makeSave("dev", "clean")
     expect(
       note(
-        parseArgs(["note", "-i", "dev", "clean", "--text", "-"]),
+        parseArgs(["save", "-i", "dev", "clean", "--text", "-"]),
         () => "from stdin\nline two\n\n",
       ),
     ).toBe(0)
@@ -306,35 +306,56 @@ describe("winvm saves note", () => {
     expect(errs[0]).toContain('instance "dev" has no save "nope"')
     expect(existsSync(notePath("dev", "nope"))).toBe(false)
     expect(run("-i", "dev")).toBe(1)
-    expect(errs[1]).toContain("usage: winvm saves note")
+    expect(errs[1]).toContain("usage: winvm edit save")
     expect(run("-i", "dev", "../escape", "--title", "x")).toBe(1)
   })
 
-  it("`saves rm` says the note went too", async () => {
+  it("`delete save` says the note went too", async () => {
     makeSave("dev", "a")
     makeSave("dev", "b")
     writeNote("dev", "a", { title: "T" })
-    expect(await savesCmd(parseArgs(["rm", "-i", "dev", "a"]))).toBe(0)
-    expect(await savesCmd(parseArgs(["rm", "-i", "dev", "b"]))).toBe(0)
+    expect(await removeCmd(parseArgs(["save", "-i", "dev", "a"]))).toBe(0)
+    expect(await removeCmd(parseArgs(["saves", "-i", "dev", "b"]))).toBe(0)
     expect(out).toEqual(['deleted save "a" and its note', 'deleted save "b"'])
     expect(readNote("dev", "a")).toBeNull()
   })
 
-  it("`saves path` prints the save's folder, as JSON for the app, and refuses a bad or missing name", () => {
+  it("`show save` prints the save's folder and note, as JSON for the app, and refuses a bad or missing name", () => {
     makeSave("dev", "clean")
-    expect(list(parseArgs(["path", "-i", "dev", "clean"]))).toBe(0)
-    expect(out).toEqual([saveDir("dev", "clean")])
+    expect(show(parseArgs(["save", "-i", "dev", "clean"]))).toBe(0)
+    expect(out).toEqual([
+      `path:  ${saveDir("dev", "clean")}`,
+      'save "clean" has no note',
+    ])
     out.length = 0
-    expect(list(parseArgs(["-i", "dev", "path", "clean", "--json"]))).toBe(0)
+    expect(show(parseArgs(["-i", "dev", "save", "clean", "--json"]))).toBe(0)
     expect(JSON.parse(out.join("\n"))).toEqual({
       path: saveDir("dev", "clean"),
+      title: null,
+      text: "",
+      tags: [],
+      updatedAt: null,
     })
     out.length = 0
+    writeNote("dev", "clean", { title: "T", text: "body", tags: ["a"] })
+    expect(show(parseArgs(["saves", "-i", "dev", "clean", "--json"]))).toBe(0)
+    expect(JSON.parse(out.join("\n"))).toMatchObject({
+      path: saveDir("dev", "clean"),
+      title: "T",
+      text: "body",
+      tags: ["a"],
+    })
+    out.length = 0
+    expect(show(parseArgs(["save", "-i", "dev", "clean"]))).toBe(0)
+    expect(out[0]).toBe(`path:  ${saveDir("dev", "clean")}`)
+    expect(out[1]).toBe("title: T")
+    expect(out.at(-1)).toBe("\nbody")
+    out.length = 0
     for (const bad of ["../dev/clean", "a/b", ".hidden", "nope"])
-      expect(list(parseArgs(["path", "-i", "dev", bad]))).toBe(1)
-    expect(list(parseArgs(["path", "-i", "dev"]))).toBe(1)
+      expect(show(parseArgs(["save", "-i", "dev", bad]))).toBe(1)
+    expect(show(parseArgs(["save", "-i", "dev"]))).toBe(1)
     expect(out).toEqual([])
-    expect(errs.some((e) => e.includes("usage: winvm saves path"))).toBe(true)
+    expect(errs.some((e) => e.includes("usage: winvm show save"))).toBe(true)
     expect(errs.some((e) => e.includes('has no save "nope"'))).toBe(true)
   })
 

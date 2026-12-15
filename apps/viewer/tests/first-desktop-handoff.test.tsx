@@ -110,7 +110,7 @@ function installBackend(): void {
       return Promise.resolve(
         output({ ready: true, checks: [], timeMachine: "" }),
       )
-    if (args[0] === "ls")
+    if (args[0] === "list")
       return Promise.resolve(
         output({
           images: built

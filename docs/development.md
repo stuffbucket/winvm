@@ -233,7 +233,7 @@ Configuration overrides live in shared settings. CPU/RAM changes apply on the ne
 ## Troubleshooting pointers
 
 - `No version is set for shim` for Rust: enter the viewer's mise scope; use the root `build` task.
-- Missing runtime/base image: inspect `doctor` / `ls`; source checks need no guest. Provision only when requested.
+- Missing runtime/base image: inspect `doctor` / `list`; source checks need no guest. Provision only when requested.
 - Save refuses after runtime/firmware/hardware changes: respect compatibility checks; do not bypass hashes.
 - Render says `PLAYWRIGHT_DIR` or `dist/index.html` is missing: use the UI/Playwright recipe, not a real VM.
 - `sign_nested` mismatch: inspect `winvm-release` and the signing policy; do not weaken the check.

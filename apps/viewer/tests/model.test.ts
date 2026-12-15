@@ -304,7 +304,7 @@ describe("displaySize", () => {
 })
 
 describe("parseSaves", () => {
-  it("reads saves --json", () => {
+  it("reads list saves --json", () => {
     const out = JSON.stringify([
       {
         name: "before-update",

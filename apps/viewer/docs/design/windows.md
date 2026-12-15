@@ -83,7 +83,7 @@ machine's name, the folder everything is kept under, is not renamed.
 **New Machine…** is a small dialog: a name, checked as the CLI checks
 instance names (letters, digits, dots, dashes and underscores, starting with
 a letter or digit; not taken) and saying why as it is typed; under
-Advanced, folded, the Windows image (`winvm ls --json`) and Start it now
+Advanced, folded, the Windows image (`winvm list --json`) and Start it now
 (on). It runs `winvm create`, shows the new machine, and starts it if asked.
 
 **Delete "<name>"…** is the confirmation dialog: it says the disk goes (and
@@ -558,18 +558,18 @@ a line of text; the size's hover says it is the space on the Mac's disk, at
 most, since checkpoints share space); then **one break**; its **note**, written
 as text (placeholder "Add a note"),
 saved by itself after a pause with no Save button (Esc puts it back), to
-`$XDG_DATA_HOME/winvm/notes/<instance>/<save>.json` through `winvm saves note`;
+`$XDG_DATA_HOME/winvm/notes/<instance>/<save>.json` through `winvm edit save`;
 then the rows for what is more: its tags (editable, comma-separated) and how
 its memory is stored (Compressed (zstd), Fast restore (uncompressed), or
 Uncompressed (legacy)); there is no save-name row. Under them, **Protect
-Checkpoint** / **Unprotect Checkpoint** (a pressed toggle, `winvm saves
-protect`): what it means is its tooltip, not a line of text. Saved on suspend
+Checkpoint** / **Unprotect Checkpoint** (a pressed toggle, `winvm protect
+save`): what it means is its tooltip, not a line of text. Saved on suspend
 can't be protected (the tooltip says to take a named checkpoint instead). A
 protected checkpoint shows a lock at the end of its card's name row, stays in
 view when Automatic ones are hidden, and can't be deleted until it is
 unprotected. Last, Delete…, a folder button (**Show in Finder**: opens the
 checkpoint's folder, `~/.local/state/winvm/saves/<instance>/<save>/`, which
-`winvm saves path` names) and the rewind button (**Restore this checkpoint**).
+`winvm show save` names) and the rewind button (**Restore this checkpoint**).
 
 The kinds, what makes each, and so what the words say:
 
@@ -752,7 +752,7 @@ Left, winvm's icon (`app-icon.svg`); right, in order:
     from `winvm version --json`.
   - **Command line tool**: where Install Command Line Tool… put it
     (`~/.local/bin/winvm`), or Not installed.
-  - **Windows machines**: how many `winvm ls --json` lists.
+  - **Windows machines**: how many `winvm list --json` lists.
   - **Build**: the first 12 hex digits of the bundled CLI's build identity,
     from `winvm version --json`.
 - **Contributors**: stuffbucket.

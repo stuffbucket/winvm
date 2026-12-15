@@ -24,7 +24,7 @@ import { withOperation } from "../src/operation"
 import { OpQueue } from "../src/ops"
 import { STOW_HANDLER } from "../src/opverbs"
 import { pathsFor } from "../src/paths"
-import { savesCmd } from "../src/savecmds"
+import { list, protectCmd, removeCmd } from "../src/savecmds"
 import {
   createSave,
   FILES,
@@ -103,8 +103,13 @@ function makeInstance(): void {
     }),
   )
 }
-const cli = async (...argv: string[]): Promise<number> =>
-  await savesCmd(parseArgs(["-i", "dev", ...argv]))
+const cli = async (verb: string, ...argv: string[]): Promise<number> => {
+  const a = parseArgs(["save", "-i", "dev", ...argv])
+  if (verb === "list") return list(a)
+  return verb === "delete"
+    ? await removeCmd(a)
+    : await protectCmd(a, verb === "protect")
+}
 
 describe("snapshot protection", () => {
   it("locks/unlocks stopped snapshots atomically, retaining compatibility, files, notes and unknown metadata", async () => {
@@ -154,10 +159,10 @@ describe("snapshot protection", () => {
   it("manual deletion requires unprotecting or explicit --force, retaining notes on refusal", async () => {
     make("clean", { protected: true })
     writeNote("dev", "clean", { title: "Kept" })
-    expect(await cli("rm", "clean")).toBe(1)
+    expect(await cli("delete", "clean")).toBe(1)
     expect(errors.join("\n")).toContain("--force")
     expect(readNote("dev", "clean")?.title).toBe("Kept")
-    expect(await cli("rm", "clean", "--force")).toBe(0)
+    expect(await cli("delete", "clean", "--force")).toBe(0)
     expect(readSave("dev", "clean")).toBeNull()
     expect(readNote("dev", "clean")).toBeNull()
   })
@@ -170,14 +175,14 @@ describe("snapshot protection", () => {
       compat: "abc",
       format: "mapped",
     })
-    expect(await cli()).toBe(0)
+    expect(await cli("list")).toBe(0)
     expect(output.join("\n")).toContain("PROTECTED")
-    expect(await cli("--json")).toBe(0)
+    expect(await cli("list", "--json")).toBe(0)
     expect((JSON.parse(output.pop() ?? "null") as unknown[])[0]).toMatchObject({
       protected: true,
     })
     expect(await cli("unprotect", "clean")).toBe(0)
-    expect(await cli("rm", "clean")).toBe(0)
+    expect(await cli("delete", "clean")).toBe(0)
   })
 
   it("will not bulk-delete any files or notes when one snapshot is protected", () => {
@@ -201,8 +206,8 @@ describe("snapshot protection", () => {
     expect(() => {
       removeAllSaves("dev")
     }).toThrow()
-    expect(await cli("rm", "clean")).toBe(1)
-    expect(await cli("rm", "clean", "--force")).toBe(0)
+    expect(await cli("delete", "clean")).toBe(1)
+    expect(await cli("delete", "clean", "--force")).toBe(0)
   })
 
   it("refuses protect/unprotect and deletion while another command holds the instance", async () => {
@@ -217,7 +222,7 @@ describe("snapshot protection", () => {
     await new Promise((r) => setTimeout(r, 20))
     try {
       expect(await cli("protect", "clean")).toBe(1)
-      expect(await cli("rm", "clean", "--force")).toBe(1)
+      expect(await cli("delete", "clean", "--force")).toBe(1)
       expect(errors.join("\n")).toContain("busy")
       expect(readSave("dev", "clean")?.protected).toBeUndefined()
     } finally {
@@ -263,7 +268,7 @@ describe("snapshot protection", () => {
   it("rejects missing and path-shaped protection/deletion targets", async () => {
     expect(await cli("protect")).toBe(1)
     expect(await cli("unprotect", "missing")).toBe(1)
-    expect(await cli("rm", "../escape", "--force")).toBe(1)
+    expect(await cli("delete", "../escape", "--force")).toBe(1)
     expect(await cli("protect", "../escape")).toBe(1)
   })
 })

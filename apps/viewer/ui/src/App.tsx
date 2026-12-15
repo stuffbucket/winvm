@@ -228,9 +228,9 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
 
   const loadFirstRunImages = useCallback(async (): Promise<string[]> => {
     try {
-      const out = await winvm("ls", "--json")
+      const out = await winvm("list", "--json")
       if (out.code !== 0)
-        throw new Error(outputText(out) || "winvm ls did not return images")
+        throw new Error(outputText(out) || "winvm list did not return images")
       const found = parseImages(out.stdout)
       setFirstRunImages(found)
       return found
@@ -498,7 +498,7 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
     setCreateError(null)
     setImages(null)
     setNewOpen(true)
-    winvm("ls", "--json")
+    winvm("list", "--json")
       .then((out) => {
         setImages(parseImages(out.stdout))
       })

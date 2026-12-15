@@ -654,7 +654,7 @@ export function strandedNote(
   return (
     `${String(names.length)} save${names.length === 1 ? "" : "s"} of "${instance}" (${names.join(", ")}) ` +
     `${names.length === 1 ? "was" : "were"} taken before winvm added the shared folder and clipboard devices and will not load. ` +
-    `They are kept; \`winvm saves${flag} rm <name>\` deletes one.`
+    `They are kept; \`winvm delete save${flag} <name>\` deletes one.`
   )
 }
 
@@ -895,7 +895,7 @@ export function assertRemovable(
   )
   if (m.protected === true) {
     throw new ProtectedSave(
-      `save "${name}" is protected — unprotect it first, or explicitly delete it with \`winvm saves -i ${instance} rm ${name} --force\``,
+      `save "${name}" is protected — unprotect it first, or explicitly delete it with \`winvm delete save -i ${instance} ${name} --force\``,
     )
   }
 }
@@ -1472,7 +1472,7 @@ async function loadSaveHeld(instance: string, name: string): Promise<Manifest> {
   const m = readSave(instance, name)
   if (m === null)
     throw new Error(
-      `instance "${instance}" has no save "${name}" — \`winvm saves -i ${instance}\``,
+      `instance "${instance}" has no save "${name}" — \`winvm list saves -i ${instance}\``,
     )
   const created = readMeta(instance) === null
   if (created) ensureInstance(instance, m.image)

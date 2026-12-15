@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test"
 
-import { isValidImageName, isValidInstanceName, parseArgs } from "../src/args"
+import {
+  isValidImageName,
+  isValidInstanceName,
+  objectOf,
+  parseArgs,
+} from "../src/args"
 
 describe("parseArgs", () => {
   it("takes --key=value whole: empty, or starting with -, as markdown does", () => {
@@ -74,5 +79,30 @@ describe("isValidInstanceName", () => {
       expect(isValidInstanceName(n)).toBe(true)
     for (const n of ["", "-i", ".x", "a b", "a/b", "x".repeat(65)])
       expect(isValidInstanceName(n)).toBe(false)
+  })
+})
+
+describe("objectOf", () => {
+  it("takes an object singular or plural, and none for list alone or a verb without objects", () => {
+    expect(objectOf("list", "saves")).toBe("save")
+    expect(objectOf("list", "save")).toBe("save")
+    expect(objectOf("list", "snapshots")).toBe("snapshot")
+    expect(objectOf("delete", "saves")).toBe("save")
+    expect(objectOf("edit", "save")).toBe("save")
+    expect(objectOf("list", undefined)).toBeNull()
+    expect(objectOf("save", "rm")).toBeNull()
+    expect(objectOf("constructor", "save")).toBeNull()
+    expect(objectOf(undefined, undefined)).toBeNull()
+  })
+  it("names the valid objects when one is missing or unknown", () => {
+    expect(objectOf("delete", undefined)).toEqual({
+      error: "winvm delete needs an object: save",
+    })
+    expect(objectOf("delete", "snapshot")).toEqual({
+      error: 'winvm delete has no object "snapshot" — use one of: save',
+    })
+    expect(objectOf("list", "machines")).toEqual({
+      error: 'winvm list has no object "machines" — use one of: save, snapshot',
+    })
   })
 })

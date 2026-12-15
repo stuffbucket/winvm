@@ -28,7 +28,7 @@ export function pickPicture(
 
 async function find(instance: string): Promise<BackdropPicture | null> {
   try {
-    const out = await winvm("saves", "-i", instance, "--json")
+    const out = await winvm("list", "saves", "-i", instance, "--json")
     const saves = out.code === 0 ? parseSaves(out.stdout) : null
     return saves === null ? null : pickPicture(saves)
   } catch {
