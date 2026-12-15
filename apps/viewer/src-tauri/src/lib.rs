@@ -55,14 +55,18 @@ const VERBS: &[&str] = &[
     "rm",
     "save",
     "load",
-    "saves",
+    "list",
+    "show",
+    "edit",
+    "protect",
+    "unprotect",
+    "delete",
     "help",
     "terminal",
     "config",
     "display",
     "create",
     "destroy",
-    "ls",
     "mcp",
     "sleep",
     "wake",
@@ -210,6 +214,15 @@ mod command_allowlist_tests {
         );
         assert!(permitted(&args(&["serve", "-i", "demo"])).is_err());
         assert!(permitted(&[]).is_err());
+        for verb in ["list", "show", "edit", "protect", "unprotect", "delete"] {
+            assert!(
+                permitted(&args(&[verb, "save", "-i", "demo"])).is_ok(),
+                "{verb}"
+            );
+        }
+        for old in ["ls", "saves", "snapshots"] {
+            assert!(permitted(&args(&[old, "-i", "demo"])).is_err(), "{old}");
+        }
     }
 
     #[test]

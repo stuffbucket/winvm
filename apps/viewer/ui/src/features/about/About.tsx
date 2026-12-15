@@ -40,7 +40,7 @@ function useAboutDetails(): AboutDetails {
           merge(versionDetails(out))
         })
         .catch(() => undefined)
-      winvm("ls", "--json")
+      winvm("list", "--json")
         .then((out) => {
           merge({ machines: machineCount(out) })
         })

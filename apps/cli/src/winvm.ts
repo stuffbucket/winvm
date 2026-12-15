@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import * as agentcmds from "@winvm/core/agentcmds"
-import { instanceName, parseArgs } from "@winvm/core/args"
+import { instanceName, objectOf, parseArgs } from "@winvm/core/args"
 import * as commands from "@winvm/core/commands"
 import * as cuacmds from "@winvm/core/cuacmds"
 import * as finder from "@winvm/core/finder"
@@ -52,6 +52,12 @@ if (bunWarning !== null) console.warn(bunWarning)
 
 const [, , sub, ...rawArgs] = process.argv
 const args = parseArgs(rawArgs)
+const object = objectOf(sub, args.positional[0])
+if (object !== null && typeof object === "object") {
+  console.error(`::error::${object.error}`)
+  process.exit(2)
+}
+const command = object === null ? sub : `${sub ?? ""} ${object}`
 
 const operation = operationFor(sub, args)
 const serviceOp = isServiceOp(operation) ? operation : null
@@ -96,13 +102,13 @@ const viaService = async (
       running: (name) => qemuRunning(pathsFor(name)),
     },
   )
-const sweep = finder.sweepFor(sub, args.positional[0])
+const sweep = finder.sweepFor(command, args.positional[0])
 if (sweep === "later") finder.cleanStaleLater(instanceName(args))
 else if (sweep === "now") finder.cleanStale(instanceName(args))
 
 if (
-  sub !== undefined &&
-  reconcile.shouldReconcileVerb(sub, process.env, instanceName(args)) &&
+  command !== undefined &&
+  reconcile.shouldReconcileVerb(command, process.env, instanceName(args)) &&
   !(sub === "files" && args.positional[0]?.startsWith("_") === true)
 ) {
   const name = instanceName(args)
@@ -130,9 +136,26 @@ switch (sub ?? "") {
     exitCode = timemachine.run(process.argv.includes("--yes"))
     break
 
-  case "ls":
   case "list":
-    exitCode = commands.ls(args.flags.has("json"))
+    exitCode =
+      object === "save"
+        ? savecmds.list(args)
+        : object === "snapshot"
+          ? await commands.snapshots(args)
+          : commands.ls(args.flags.has("json"))
+    break
+  case "show":
+    exitCode = savecmds.show(args)
+    break
+  case "edit":
+    exitCode = savecmds.note(args)
+    break
+  case "protect":
+  case "unprotect":
+    exitCode = await savecmds.protectCmd(args, sub === "protect")
+    break
+  case "delete":
+    exitCode = await savecmds.removeCmd(args)
     break
   case "create":
     exitCode = commands.create(args)
@@ -218,9 +241,6 @@ switch (sub ?? "") {
   case "rewind":
     exitCode = await viaService("rewind", () => commands.rewind(args))
     break
-  case "snapshots":
-    exitCode = await commands.snapshots(args)
-    break
   case "save":
     exitCode = await viaService("save", () => savecmds.save(args))
     break
@@ -235,9 +255,6 @@ switch (sub ?? "") {
       serviceOp === null
         ? await leased(() => goldens.golden(args))
         : await viaService(serviceOp, () => goldens.golden(args))
-    break
-  case "saves":
-    exitCode = await savecmds.savesCmd(args)
     break
   case "pause":
     exitCode = await viaService("pause", () => savecmds.pause(args))

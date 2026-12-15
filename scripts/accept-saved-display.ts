@@ -271,14 +271,14 @@ async function direction(
     same(readDisplay(p), b),
     `${tag}: could not switch the preference to ${b.device}`,
   )
-  const listing = JSON.parse(await w("saves", "--json")) as {
+  const listing = JSON.parse(await w("list", "saves", "--json")) as {
     name: string
     compatible: boolean | null
   }[]
   for (const save of saved.keys()) {
     check(
       listing.find((row) => row.name === save)?.compatible === true,
-      `${save}: saves --json disagrees with restore under ${b.device}`,
+      `${save}: list saves --json disagrees with restore under ${b.device}`,
     )
   }
   pass(`${tag}: both saves listed compatible under the other preference`)

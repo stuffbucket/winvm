@@ -121,7 +121,7 @@ function idleMachine(names: readonly string[]): Machine {
     }
     if (args[0] === "doctor")
       return Promise.resolve(ok({ ready: true, checks: [], timeMachine: "" }))
-    if (args[0] === "ls")
+    if (args[0] === "list")
       return Promise.resolve(
         ok({
           images:

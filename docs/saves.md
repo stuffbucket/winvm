@@ -10,12 +10,12 @@ or not the guest is running.
 winvm save before-install        # the name defaults to a timestamp
 winvm load before-install        # running or stopped
 winvm save --fast clean          # larger, but faster to load
-winvm saves                      # name, kind, format, created, size, compatible
-winvm saves rm before-install    # deletes its note too; refuses a protected save
-winvm saves path before-install  # the save's folder (--json: {"path": …}); the app's Show in Finder
-winvm saves protect before-install   # keep it out of automatic reclamation
-winvm saves unprotect before-install # allow retention/deletion again
-winvm saves note before-install --title "Clean install" --tags win11,clean
+winvm list saves                 # name, kind, format, created, size, compatible
+winvm delete save before-install # deletes its note too; refuses a protected save
+winvm show save before-install   # its note and folder (--json: {"path": …, "title": …}); the app's Show in Finder
+winvm protect save before-install   # keep it out of automatic reclamation
+winvm unprotect save before-install # allow retention/deletion again
+winvm edit save before-install --title "Clean install" --tags win11,clean
 winvm pause / resume             # freeze the guest / carry on
 winvm sleep / wake               # lock Windows and freeze it / carry on at the lock screen
 winvm lock                       # Windows back to its lock screen
@@ -42,7 +42,7 @@ winvm clock                      # the guest's clock offset, and fix it
   stored. This does not convert an existing checkpoint: mapped-ram files cannot
   simply be compressed and relabelled as zstd migration streams.
 - **Compatibility.** A save loads only into the same virtual hardware, image,
-  firmware and QEMU version. `saves` shows which ones still load, and `load`
+  firmware and QEMU version. `list saves` shows which ones still load, and `load`
   says what changed when it refuses.
 - **Display.** New file saves record the display device the running VM was
   launched with (`ramfb`, or `virtio-gpu`), not the preference waiting for the
@@ -53,7 +53,7 @@ winvm clock                      # the guest's clock offset, and fix it
   (`winvm display`); it still decides what an ordinary cold boot launches
   (`start --boot` skips a stow). `winvm display` shows the configured and the
   running device, and `status` reports the running one. A save made after a
-  restore records the restored device again. `saves`, stow recall, golden
+  restore records the restored device again. `list saves`, stow recall, golden
   cloning, and saves kept by `destroy --keep-saves` all use the same
   display-aware check. The screen's size is not part of this: a restored guest
   comes back at the size it had, and live resizing works as before. A save is
@@ -79,7 +79,7 @@ winvm clock                      # the guest's clock offset, and fix it
   app's Restore confirmation offers "Save Current First", which takes a
   checkpoint of the running machine and then loads.) Loading also discards a
   waiting `stow`, since the next `start` would otherwise replace what you loaded.
-- **Size.** `saves` shows `bytes`: the memory file plus the disk copy's
+- **Size.** `list saves` shows `bytes`: the memory file plus the disk copy's
   allocated blocks plus the firmware variables. That is what the save takes on
   your Mac's disk, but the disk copies are APFS clones that share blocks with
   the machine and with other saves, so it overstates what deleting one frees. It
@@ -125,9 +125,9 @@ removes manual, baseline, golden or stow saves. Unprotecting an automatic save
 makes it eligible for the next rotation; it does not delete it immediately.
 
 ```sh
-winvm saves -i dev-x protect before-install
-winvm saves -i dev-x unprotect before-install
-winvm saves -i dev-x rm before-install --force # explicitly delete even when protected
+winvm protect save -i dev-x before-install
+winvm unprotect save -i dev-x before-install
+winvm delete save -i dev-x before-install --force # explicitly delete even when protected
 ```
 
 Without `--force`, deletion refuses protected saves and keeps their notes.
@@ -137,7 +137,7 @@ readiness check, never bypasses protection. Rename the new checkpoint or
 unprotect the old one first. Protection does not prevent loading a checkpoint,
 change its compatibility, or call into Windows: it works with the machine
 stopped or running. A damaged manifest is not assumed unprotected; explicit
-`saves rm --force` can remove a damaged save.
+`delete save --force` can remove a damaged save.
 
 The `stow` save is a one-shot suspended session, consumed on recall and discarded
 when superseded. It cannot be protected. Take a separately named checkpoint
@@ -156,16 +156,16 @@ The picture is taken while the guest is paused for the save, so it shows
 exactly what the save holds. If no picture can be taken, for example because
 the guest has no screen, the save still works and simply has none. Saves made
 before this feature have no picture. The pictures don't count towards a save's
-size in `saves`.
+size in `list saves`.
 
 You can also add a note to a save: a title, some text and tags.
 
 ```sh
-winvm saves note before-install                      # show it
-winvm saves note before-install --title "Clean install" --tags win11,clean
-echo "Office not installed yet" | winvm saves note before-install --text -
-winvm saves note before-install --clear              # delete it
-winvm saves note before-install --json               # the note as JSON, or null
+winvm show save before-install                       # show it, and the save's folder
+winvm edit save before-install --title "Clean install" --tags win11,clean
+echo "Office not installed yet" | winvm edit save before-install --text -
+winvm edit save before-install --clear               # delete it
+winvm edit save before-install --json                # the note as JSON, or null
 ```
 
 `--title`, `--text` and `--tags` change only what you pass and keep the rest.
@@ -184,7 +184,7 @@ out machine state never touches them:
 
 A note still belongs to its save:
 
-- Deleting the save (`saves rm`, autosave rotation, `destroy`) deletes its note.
+- Deleting the save (`delete save`, autosave rotation, `destroy`) deletes its note.
   `destroy --keep-saves` keeps both.
 - Saving again under the same name drops the old note, because it described the
   old moment.
@@ -207,7 +207,7 @@ It lives at `~/.local/share/winvm/machine-notes/<instance>.json` (or under
 `destroy` deletes it, with or without `--keep-saves`. It holds at most 20,000
 characters.
 
-`saves --json` reports, for each save, `format`, `protected` (a boolean;
+`list saves --json` reports, for each save, `format`, `protected` (a boolean;
 older manifests without it are unprotected), `screenshot` and `thumbnail`
 (absolute paths, or `null`), `screenSize`, `title` and `notes` (the whole note,
 or `null`). For a save that won't load, `incompatible` lists what changed:

@@ -454,6 +454,51 @@ describe("the long verbs, as the CLI prints and exits with them", () => {
     })
   }, 30_000)
 
+  it("save refuses more than one name, and saves nothing", async () => {
+    expect(await winvm("save", "-i", "t", "rm", "before-install")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr:
+        '::error::winvm save takes at most one name, got "rm before-install"\n',
+    })
+    expect(existsSync(resolve(home, "saves", "t", "rm"))).toBe(false)
+  }, 30_000)
+
+  it("lists, shows and deletes saves as verb then object, singular or plural, and the old words are gone", async () => {
+    const plural = await winvm("list", "saves", "-i", "t")
+    expect(plural.code).toBe(0)
+    expect(plural.stdout).toContain('instance "t" has no saves')
+    expect(await winvm("list", "save", "-i", "t")).toEqual(plural)
+    expect((await winvm("list", "snapshot", "-i", "t")).code).toBe(0)
+    expect(await winvm("list", "bogus", "-i", "t")).toEqual({
+      code: 2,
+      stdout: "",
+      stderr:
+        '::error::winvm list has no object "bogus" — use one of: save, snapshot\n',
+    })
+    expect(await winvm("delete", "-i", "t")).toEqual({
+      code: 2,
+      stdout: "",
+      stderr: "::error::winvm delete needs an object: save\n",
+    })
+    expect((await winvm("delete", "snapshot", "-i", "t", "x")).code).toBe(2)
+    expect(await winvm("show", "saves", "-i", "t", "nope")).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: '::error::instance "t" has no save "nope"\n',
+    })
+    for (const old of [
+      ["ls"],
+      ["saves"],
+      ["snapshots"],
+      ["saves", "rm", "x"],
+    ]) {
+      const r = await winvm(...old, "-i", "t")
+      expect(r.code).toBe(2)
+      expect(r.stderr).toStartWith("winvm <command>\n")
+    }
+  }, 60_000)
+
   it("save refuses a format it does not know", async () => {
     expect(await winvm("save", "-i", "t", "x", "--format", "gzip")).toEqual({
       code: 1,
@@ -475,7 +520,8 @@ describe("the long verbs, as the CLI prints and exits with them", () => {
     expect(await winvm("load", "-i", "t", "nope")).toEqual({
       code: 1,
       stdout: "",
-      stderr: '::error::instance "t" has no save "nope" — `winvm saves -i t`\n',
+      stderr:
+        '::error::instance "t" has no save "nope" — `winvm list saves -i t`\n',
     })
   }, 30_000)
 
@@ -485,7 +531,7 @@ describe("the long verbs, as the CLI prints and exits with them", () => {
       code: 1,
       stdout: "",
       stderr:
-        '::error::instance "t" has no snapshot "nope" — `winvm snapshots -i t`\n',
+        '::error::instance "t" has no snapshot "nope" — `winvm list snapshots -i t`\n',
     })
   }, 30_000)
 
@@ -495,7 +541,7 @@ describe("the long verbs, as the CLI prints and exits with them", () => {
       code: 1,
       stdout: "",
       stderr:
-        '::error::instance "t" has no save "golden" — `winvm saves -i t`\n',
+        '::error::instance "t" has no save "golden" — `winvm list saves -i t`\n',
     })
   }, 30_000)
 

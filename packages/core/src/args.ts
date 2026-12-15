@@ -50,6 +50,36 @@ export function parseArgs(argv: readonly string[]): Args {
   return { flags, positional, rest }
 }
 
+export type CliObject = "save" | "snapshot"
+
+const OBJECTS: ReadonlyMap<string, readonly CliObject[]> = new Map([
+  ["list", ["save", "snapshot"]],
+  ["delete", ["save"]],
+  ["protect", ["save"]],
+  ["unprotect", ["save"]],
+  ["show", ["save"]],
+  ["edit", ["save"]],
+])
+
+export function objectOf(
+  verb: string | undefined,
+  word: string | undefined,
+): CliObject | null | { readonly error: string } {
+  if (verb === undefined) return null
+  const valid = OBJECTS.get(verb)
+  if (valid === undefined || (verb === "list" && word === undefined))
+    return null
+  const object = valid.find((o) => word === o || word === `${o}s`)
+  if (object !== undefined) return object
+  const choices = valid.join(", ")
+  return {
+    error:
+      word === undefined
+        ? `winvm ${verb} needs an object: ${choices}`
+        : `winvm ${verb} has no object "${word}" — use one of: ${choices}`,
+  }
+}
+
 export function instanceName(args: Args): string {
   return args.flags.get("instance") ?? process.env.WINVM_INSTANCE ?? "default"
 }

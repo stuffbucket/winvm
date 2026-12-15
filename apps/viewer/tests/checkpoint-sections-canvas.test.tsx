@@ -87,7 +87,8 @@ async function mount(
       }
       return Promise.resolve(out(store.value))
     }
-    if (verb === "saves") return Promise.resolve(out(saves))
+    if (verb === "list" && rest[0] === "saves")
+      return Promise.resolve(out(saves))
     return Promise.resolve(out(""))
   }
   Object.assign(window, { __TAURI__: { core: { invoke } } })

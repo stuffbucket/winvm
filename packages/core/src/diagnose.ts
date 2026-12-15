@@ -66,7 +66,7 @@ export function diagnose(
         severity: "error",
         title: `no such instance "${name}"`,
         evidence: `${p.dir} has no instance.json`,
-        remedy: "`winvm ls` to see what exists.",
+        remedy: "`winvm list` to see what exists.",
       },
     ]
   }

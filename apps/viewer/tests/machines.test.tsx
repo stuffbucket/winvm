@@ -532,7 +532,7 @@ describe("the machine rules", () => {
     ])
   })
 
-  it("read the images from winvm ls --json, and pick the next machine after a delete", () => {
+  it("read the images from winvm list --json, and pick the next machine after a delete", () => {
     expect(
       machines.parseImages(
         '{"images":[{"name":"win11-arm64","snapshots":true}],"instances":[]}',

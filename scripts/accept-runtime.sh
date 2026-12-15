@@ -59,7 +59,7 @@ for fmt in zstd mapped raw; do
   step "save and load ($fmt)"
   name="accept-$fmt"
   if w save "$name" --format "$fmt" >"$tmp/save.log" 2>&1 && w load "$name" --no-watch >"$tmp/load.log" 2>&1 && alive; then ok; else bad "$(tail -1 "$tmp/save.log") $(tail -1 "$tmp/load.log")"; fi
-  w saves rm "$name" >/dev/null 2>&1
+  w delete save "$name" >/dev/null 2>&1
 done
 
 step "snapshot and rewind (savevm/loadvm)"

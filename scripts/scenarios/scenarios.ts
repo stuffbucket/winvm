@@ -550,7 +550,9 @@ async function saveLoad(ctx: Context): Promise<Scenario> {
     const entry = (list: SaveEntry[], n: string): SaveEntry | undefined =>
       list.find((e) => e.name === n)
     const saves = async (): Promise<SaveEntry[]> =>
-      json(await must(["saves", "-i", ctx.name, "--json"])) as SaveEntry[]
+      json(
+        await must(["list", "saves", "-i", ctx.name, "--json"]),
+      ) as SaveEntry[]
     const e = entry(await saves(), live)
     const shot =
       e?.screenshot === null || e?.screenshot === undefined
@@ -576,8 +578,8 @@ async function saveLoad(ctx: Context): Promise<Scenario> {
 
     const text = "- first line\nsecond line with “quotes”"
     const w = await must([
-      "saves",
-      "note",
+      "edit",
+      "save",
       "-i",
       ctx.name,
       live,
@@ -587,7 +589,7 @@ async function saveLoad(ctx: Context): Promise<Scenario> {
       "--json",
     ])
     const back = json(
-      await must(["saves", "note", "-i", ctx.name, live, "--json"]),
+      await must(["edit", "save", "-i", ctx.name, live, "--json"]),
     ) as { title: string; text: string; tags: string[] } | null
     sc.check(
       "a note round-trips",
@@ -599,7 +601,7 @@ async function saveLoad(ctx: Context): Promise<Scenario> {
       JSON.stringify(back),
     )
     sc.check(
-      "winvm saves --json carries the note's title",
+      "winvm list saves --json carries the note's title",
       entry(await saves(), live)?.title === "Before the scenario",
       String(entry(await saves(), live)?.title),
     )
@@ -683,19 +685,19 @@ async function saveLoad(ctx: Context): Promise<Scenario> {
     )
     const noteFile = resolve(notesDir, `${live}.json`)
     const had = existsSync(noteFile)
-    const rm = await must(["saves", "-i", ctx.name, "rm", live])
+    const rm = await must(["delete", "save", "-i", ctx.name, live])
     sc.check(
       "deleting the save deletes its note",
       had && !existsSync(noteFile) && /and its note/.test(rm.stdout),
       `${rm.stdout.trim()}; ${noteFile} ${existsSync(noteFile) ? "still there" : "gone"}`,
     )
-    const gone = await winvm(["saves", "note", "-i", ctx.name, live, "--json"])
+    const gone = await winvm(["edit", "save", "-i", ctx.name, live, "--json"])
     sc.check(
       "and the note can't be read for it any more",
       gone.code !== 0,
       (gone.stderr || gone.stdout).trim(),
     )
-    await must(["saves", "-i", ctx.name, "rm", paused])
+    await must(["delete", "save", "-i", ctx.name, paused])
   })
   return sc
 }

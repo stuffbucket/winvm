@@ -6,8 +6,13 @@ import { pidOf as qemuPid } from "./qemu"
 
 const RECONCILING_VERBS: ReadonlySet<string> = new Set([
   "info",
-  "saves",
-  "snapshots",
+  "list save",
+  "list snapshot",
+  "show save",
+  "edit save",
+  "protect save",
+  "unprotect save",
+  "delete save",
   "config",
   "diagnose",
   "screenshot",

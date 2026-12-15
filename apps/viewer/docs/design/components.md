@@ -360,7 +360,7 @@ caption and in no properties list.
 - **Actions** are in the footer: Delete… (ghost, `--status-error`, icon and
   word, at the left, apart from the primary and always confirmed); then, at the
   right, two icon buttons: the **folder** (ghost, "Show in Finder": opens the
-  checkpoint's folder on the Mac; `winvm saves path` names it, the shell's
+  checkpoint's folder on the Mac; `winvm show save` names it, the shell's
   `open_folder` command opens it) and the **rewind** `⏪` (primary, "Restore
   this checkpoint", tooltip and `aria-label`). A button that can't be used is
   disabled and its tooltip says why. Restore asks first; what it says is in

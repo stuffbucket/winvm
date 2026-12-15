@@ -403,7 +403,7 @@
     }
     if (verb === "doctor")
       return out({ ready: true, checks: [], timeMachine: "ok" })
-    if (verb === "ls")
+    if (verb === "list" && rest[0] !== "saves")
       return out({
         images: firstRun
           ? []
@@ -414,12 +414,9 @@
       return query.get("screen") === "1"
         ? out({ display: 0, vncPort: 5900, websocketPort: 1, password: "x" })
         : out("no screen in the fake", 1)
-    if (verb === "saves" && rest.includes("note")) {
-      const name =
-        rest[rest.indexOf("note") + 1] === "-i"
-          ? rest[rest.indexOf("note") + 3]
-          : rest[rest.indexOf("note") + 1]
-      const s = saves.find((x) => x.name === name)
+    const saveName = rest[1] === "-i" ? rest[3] : rest[1]
+    if (verb === "edit") {
+      const s = saves.find((x) => x.name === saveName)
       if (s === undefined) return out("", 1)
       const n = {
         title: flag(rest, "title") || null,
@@ -431,18 +428,17 @@
       s.title = n.title
       return out(n)
     }
-    if (verb === "saves" && rest.includes("path")) {
-      const name = rest[rest.indexOf("path") + 1]
-      return saves.some((x) => x.name === name)
-        ? out({ path: `${home}/${name}` })
-        : out("", 1)
+    if (verb === "show") {
+      const s = saves.find((x) => x.name === saveName)
+      return s === undefined
+        ? out("", 1)
+        : out({ path: `${home}/${saveName}`, ...s.notes })
     }
-    if (verb === "saves" && rest.includes("rm")) {
-      const name = rest[rest.indexOf("rm") + 1]
-      saves = saves.filter((x) => x.name !== name)
-      return out(`deleted save "${name}"`)
+    if (verb === "delete") {
+      saves = saves.filter((x) => x.name !== saveName)
+      return out(`deleted save "${saveName}"`)
     }
-    if (verb === "saves") return out(saves)
+    if (verb === "list") return out(saves)
     if (verb === "save") {
       await sleep(1200)
       const name =

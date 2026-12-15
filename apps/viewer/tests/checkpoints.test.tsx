@@ -755,7 +755,7 @@ describe("the confirmation's three choices", () => {
 })
 
 describe("what winvm says", () => {
-  it("reads today's saves --json, and an older winvm's", () => {
+  it("reads today's list saves --json, and an older winvm's", () => {
     const now = parseSaves(
       JSON.stringify([
         {

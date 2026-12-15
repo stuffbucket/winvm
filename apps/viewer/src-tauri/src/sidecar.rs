@@ -11,7 +11,20 @@ pub const AGENT_CONNECT_TIMEOUT: Duration = CONNECT_TIMEOUT;
 pub const SHARE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const TERM_GRACE: Duration = Duration::from_secs(2);
 
-const WITH_SUBCOMMANDS: &[&str] = &["share", "mcp", "saves", "files", "agent", "cua", "media"];
+const WITH_SUBCOMMANDS: &[&str] = &[
+    "share",
+    "mcp",
+    "list",
+    "show",
+    "edit",
+    "protect",
+    "unprotect",
+    "delete",
+    "files",
+    "agent",
+    "cua",
+    "media",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Output {
@@ -170,10 +183,8 @@ pub fn operation_of(args: &[String]) -> String {
 
 pub fn timeout_for(args: &[String]) -> Option<Duration> {
     match args.first().map_or("", String::as_str) {
-        "status" | "info" | "doctor" | "ls" | "settings" | "config" | "help" | "version" => {
-            Some(READ_TIMEOUT)
-        }
-        "saves" if !matches!(subcommand(args), Some("rm" | "note")) => Some(READ_TIMEOUT),
+        "status" | "info" | "doctor" | "list" | "show" | "protect" | "unprotect" | "settings"
+        | "config" | "help" | "version" => Some(READ_TIMEOUT),
         "terminal" | "open" => Some(CONNECT_TIMEOUT),
         "events" if !crate::events::follows(args) => Some(READ_TIMEOUT),
         "share" | "mcp" if subcommand(args) == Some("status") => Some(READ_TIMEOUT),
@@ -588,8 +599,10 @@ mod tests {
             &["status", "--json", "-i", "demo"],
             &["info", "-i", "demo", "--json"],
             &["doctor", "--json"],
-            &["ls", "--json"],
-            &["saves", "-i", "demo", "--json"],
+            &["list", "--json"],
+            &["list", "saves", "-i", "demo", "--json"],
+            &["show", "save", "-i", "demo", "before", "--json"],
+            &["protect", "save", "-i", "demo", "before"],
             &["settings", "--section", "terminal"],
             &["config", "-i", "demo", "title=x"],
             &["help"],
@@ -632,8 +645,8 @@ mod tests {
             &["share", "-i", "demo", "install", "--restart", "--json"],
             &["pause", "-i", "demo"],
             &["kill", "-i", "demo"],
-            &["saves", "-i", "demo", "rm", "before"],
-            &["saves", "-i", "demo", "note", "before", "--text", "kept"],
+            &["delete", "save", "-i", "demo", "before"],
+            &["edit", "save", "-i", "demo", "before", "--text", "kept"],
         ] {
             assert_eq!(timeout_for(&args(long)), None, "{long:?}");
         }
@@ -654,9 +667,14 @@ mod tests {
             "share status"
         );
         assert_eq!(
-            operation_of(&args(&["saves", "-i", "demo", "rm", "x"])),
-            "saves rm"
+            operation_of(&args(&["delete", "save", "-i", "demo", "x"])),
+            "delete save"
         );
+        assert_eq!(
+            operation_of(&args(&["list", "-i", "demo", "saves", "--json"])),
+            "list saves"
+        );
+        assert_eq!(operation_of(&args(&["list", "--json"])), "list");
         assert_eq!(
             operation_of(&args(&[
                 "terminal",

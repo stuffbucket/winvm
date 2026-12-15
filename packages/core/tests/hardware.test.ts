@@ -184,7 +184,7 @@ describe("saves and the size", () => {
     ).toEqual(at6)
   })
 
-  it("`saves` judges each save at its own size", () => {
+  it("`list saves` judges each save at its own size", () => {
     const parts = { base: "b", hardware: "h", firmware: "f", qemu: "q" }
     const rows = [
       {

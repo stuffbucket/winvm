@@ -58,7 +58,7 @@ winvm start -i test               # create and start instance "test"
 winvm start --ephemeral           # discard everything when it stops
 winvm reset -i test               # discard changes, back to the image
 winvm destroy -i test             # remove it and its saves
-winvm ls                          # images and instances, with disk use
+winvm list                        # images and instances, with disk use
 ```
 
 ## Processors, memory and network

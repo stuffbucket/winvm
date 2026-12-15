@@ -458,6 +458,8 @@ describe("no recursion", () => {
       "screenshot",
       "save",
       "snapshot",
+      "list save",
+      "delete save",
       "config",
       "share",
       "watch",
@@ -485,7 +487,8 @@ describe("no recursion", () => {
       "test",
       "rmi",
       "prune",
-      "ls",
+      "list",
+      "saves",
       "doctor",
       "help",
     ]) {
