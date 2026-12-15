@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/stuffbucket/winvm/compare/v0.1.7...v0.2.0) (2026-12-15)
+
+
+### Features
+
+* **cli:** readable help that fits the terminal ([92bf965](https://github.com/stuffbucket/winvm/commit/92bf9658d741b9c6001d424a342e14cc413755b4))
+* **cli:** readable help that fits the terminal ([bfe753c](https://github.com/stuffbucket/winvm/commit/bfe753cf9b80d586523e7f882fcb08af4a211c35))
+
+
+### Miscellaneous Chores
+
+* make the next release 0.2.0 ([d7a3ec7](https://github.com/stuffbucket/winvm/commit/d7a3ec76ff9be317342cf36d1bab87a32b9a214b))
+
 ## [0.1.7](https://github.com/stuffbucket/winvm/compare/v0.1.6...v0.1.7) (2026-12-15)
 
 ### Features
