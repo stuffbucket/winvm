@@ -495,7 +495,9 @@ describe("the long verbs, as the CLI prints and exits with them", () => {
     ]) {
       const r = await winvm(...old, "-i", "t")
       expect(r.code).toBe(2)
-      expect(r.stderr).toStartWith("winvm <command>\n")
+      expect(r.stderr).toStartWith(
+        `::error::unknown command "${old[0] ?? ""}".`,
+      )
     }
   }, 60_000)
 
