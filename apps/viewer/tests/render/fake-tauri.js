@@ -290,6 +290,20 @@
     }
   }
   const settings = {}
+  const userSettings = {
+    "viewer.pauseOverlay": true,
+    "notifications.agentAccess": true,
+    "notifications.updates": true,
+  }
+  let notifyState = query.get("notify") ?? "allowed"
+  let notifyTarget = query.get("notifyTarget")
+  const notifyStatus = () => ({
+    state: notifyState,
+    reason:
+      notifyState === "unavailable"
+        ? "TEST fixture: not running from an app bundle"
+        : null,
+  })
   if (query.get("agents") !== null)
     settings.agents = JSON.parse(query.get("agents"))
   const policy = {
@@ -390,6 +404,14 @@
       return proposed === undefined
         ? out("", 2)
         : out(JSON.stringify(JSON.parse(proposed)))
+    }
+    if (verb === "settings" && rest[0] !== "--section") {
+      for (const a of rest.filter((x) => x.includes("="))) {
+        const [key, value] = a.split("=")
+        userSettings[key] = value === "true"
+        window.__settingWrites = [...(window.__settingWrites ?? []), a]
+      }
+      return out(userSettings)
     }
     if (verb === "settings" && rest[0] === "--section") {
       const set = rest.find((a) => a.startsWith("--set="))
@@ -617,6 +639,22 @@
           if (query.get("buildFail") === "1")
             return out("::error::private keeper.sock detail", 1)
           return await new Promise(() => {})
+        }
+        if (cmd === "notifications_status") return notifyStatus()
+        if (cmd === "notifications_allow") {
+          window.__notifyAllows = (window.__notifyAllows ?? 0) + 1
+          notifyState = "allowed"
+          return notifyStatus()
+        }
+        if (cmd === "notifications_open_settings") {
+          window.__notifySettingsOpened =
+            (window.__notifySettingsOpened ?? 0) + 1
+          return null
+        }
+        if (cmd === "notifications_take_target") {
+          const target = notifyTarget
+          notifyTarget = null
+          return target
         }
         if (cmd === "agent_fetch") throw new Error("no agent in the fake")
         if (cmd === "trace" || cmd === "set_system_keyboard_capture")

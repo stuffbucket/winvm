@@ -3,6 +3,10 @@ import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import { TOPICS, topicKeys } from "../ui/src/features/help/topics"
+import {
+  NOTICE_KINDS,
+  PERMISSION_STATES,
+} from "../ui/src/features/settings/notify"
 import en from "../ui/src/i18n/en.json"
 import { CLOSE_POLICIES, VM_OPERATIONS } from "../ui/src/model"
 
@@ -182,6 +186,11 @@ const built = [
   ...["allowed", "needsPermission", "unavailable"].map(
     (k) => `systemKeys.status.${k}`,
   ),
+  ...PERMISSION_STATES.map((s) => `notifications.state.${s}`),
+  ...NOTICE_KINDS.flatMap((k) => [
+    `notifications.kind.${k}`,
+    `notifications.kindHint.${k}`,
+  ]),
   "input.captured",
   "input.capturedPartial",
   "systemKeys.notNow",

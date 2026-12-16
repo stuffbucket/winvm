@@ -615,6 +615,28 @@ export const systemKeysStatus = (): Promise<SystemKeys> =>
 export const openAccessibilitySettings = (): Promise<void> =>
   tauri().core.invoke<void>("open_accessibility_settings")
 
+export const notificationsStatus = (): Promise<unknown> =>
+  tauri().core.invoke<unknown>("notifications_status")
+
+export const allowNotifications = (): Promise<unknown> =>
+  tauri().core.invoke<unknown>("notifications_allow")
+
+export const openNotificationSettings = (): Promise<void> =>
+  tauri().core.invoke<void>("notifications_open_settings")
+
+export const takeNotificationTarget = (): Promise<string | null> =>
+  tauri().core.invoke<string | null>("notifications_take_target")
+
+export const onNotificationOpen = (cb: () => void): Unlisten =>
+  listen("notification-open", () => {
+    cb()
+  })
+
+export const onNotificationsChanged = (cb: () => void): Unlisten =>
+  listen("notifications-changed", () => {
+    cb()
+  })
+
 export const listenSystemKeys = (
   onKey: (key: SystemKey) => void,
 ): Promise<void> =>
