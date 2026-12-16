@@ -5,6 +5,7 @@ import { t } from "../../i18n"
 import { Hardware } from "../hardware/Hardware"
 import { Network } from "../hardware/Network"
 import type { MachineInfoView } from "../hardware/useMachineInfo"
+import { AgentAccess } from "./AgentAccess"
 import {
   type Policy,
   parsePolicy,
@@ -14,6 +15,7 @@ import {
 
 interface Props {
   readonly instance: string | null
+  readonly names: readonly string[]
   readonly title: string
   readonly machineInfo: MachineInfoView
   readonly pauseOverlay: boolean
@@ -233,6 +235,7 @@ export function SettingsDialog(p: Props): JSX.Element {
               </details>
             </>
           )}
+          <AgentAccess names={p.names} />
           {error !== null && (
             <p className="field__hint field__hint--error" role="alert">
               {error}{" "}
