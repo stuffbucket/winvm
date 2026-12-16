@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
@@ -33,15 +34,14 @@ import {
   authorizeAgentCall,
   clip,
   createServer,
-  macPath,
   normalizeKeys,
   PS_BOOTSTRAP,
   shellArgv,
   TOOLS,
   Tools,
-  whyNot,
 } from "../src/mcp"
 import type { Paths } from "../src/paths"
+import { ALLOW_ALL } from "./fakes/access"
 import { FakeQmp } from "./fakes/qmp"
 
 const ok = (text = "OK"): Result => ({
@@ -182,17 +182,17 @@ class FakeGuestAgent implements AgentLike {
   async mkdir(path: string): Promise<{ path: string }> {
     return await Promise.resolve({ path })
   }
-  async putFile(
-    host: string,
+  async put(
     guest: string,
+    data: unknown,
   ): Promise<{ bytes: number; ms: number }> {
-    this.puts.push([host, guest])
-    return await Promise.resolve({ bytes: readFileSync(host).length, ms: 1 })
+    const text = data instanceof Blob ? await data.text() : String(data)
+    this.puts.push([text, guest])
+    return { bytes: text.length, ms: 1 }
   }
-  async getFile(guest: string, host: string): Promise<number> {
-    this.gets.push([guest, host])
-    writeFileSync(host, "from windows")
-    return await Promise.resolve(12)
+  async download(guest: string): Promise<ReadableStream<Uint8Array>> {
+    this.gets.push([guest, ""])
+    return await Promise.resolve(new Blob(["from windows"]).stream())
   }
 }
 
@@ -204,6 +204,8 @@ function fakeDeps(
     extras?: (a: string, i: Readonly<Record<string, unknown>>) => Result
     screens?: Readonly<Record<string, FakeScreen>>
     authorize?: Deps["authorize"]
+    macAccess?: Deps["macAccess"]
+    policy?: Deps["policy"]
   } = {},
 ): {
   deps: Deps
@@ -233,18 +235,24 @@ function fakeDeps(
   })
   return {
     deps: {
-      check: (name) =>
-        whyNot(name, {
-          exists: name !== "ghost",
-          running: running.has(name),
-          others: ["demo", "ui"],
-        }),
+      presence: (name) => ({
+        exists: name !== "ghost",
+        running: running.has(name),
+        others: ["demo", "ui"],
+      }),
       instances: () =>
         ["demo", "ui"].map((name) => ({ name, running: running.has(name) })),
       authorize: (iface, instance, tool, input) => {
         authorized.push([iface, instance, tool])
-        return (o.authorize ?? authorizeAgentCall)(iface, instance, tool, input)
+        return (o.authorize ?? ALLOW_ALL.authorize)(
+          iface,
+          instance,
+          tool,
+          input,
+        )
       },
+      macAccess: o.macAccess ?? ALLOW_ALL.macAccess,
+      policy: o.policy ?? ALLOW_ALL.policy,
       guest,
       active: async (name, work) => {
         active.push(name)
@@ -600,7 +608,7 @@ describe("the tools", () => {
   })
 
   it("lists folders, copies both ways, and reports status", async () => {
-    const dir = mkdtempSync(resolve(tmpdir(), "winvm-mcp-files-"))
+    const dir = realpathSync(mkdtempSync(resolve(tmpdir(), "winvm-mcp-files-")))
     try {
       const f = fakeDeps()
       const tools = new Tools(f.deps, DEMO)
@@ -642,14 +650,7 @@ describe("the tools", () => {
         windows_path: "C:\\x",
       })
       expect(missing.isError).toBe(true)
-      expect(
-        text(
-          await tools.call("copy_to_windows", {
-            mac_path: "relative/path",
-            windows_path: "C:\\x",
-          }),
-        ),
-      ).toContain("absolute")
+      expect(text(missing)).toContain("doesn't exist on the Mac")
 
       const got = await tools.call("copy_from_windows", {
         windows_path: "C:\\work\\notes.txt",
@@ -724,8 +725,11 @@ describe("the single winvm server", () => {
       [
         "winvm instances on this Mac:",
         "  demo: running",
+        "    AI agent access full: also run and the copy tools; Mac folders: ~/winvm-transfer/demo (read, write)",
         "  ui: stopped (start it with winvm start -i ui)",
+        "    AI agent access full: also run and the copy tools; Mac folders: ~/winvm-transfer/ui (read, write)",
         "Pass one as `instance` to the other tools.",
+        "What AI agents may do is set for each VM. Only the user can change this, in winvm → Settings → AI agents. Don't try to work around it with another tool, the winvm CLI or the settings file; tell the user what you need instead.",
       ].join("\n"),
     )
     expect(text(await tools.call("status", { instance: "demo" }))).toContain(
@@ -796,9 +800,10 @@ describe("the single winvm server", () => {
       ["mcp", "demo", "click"],
       ["mcp", "demo", "status"],
     ])
-    expect(authorizeAgentCall("mcp", "demo", "run", {})).toEqual({
-      allowed: true,
-    })
+    const unset = authorizeAgentCall("mcp", "demo", "run", {})
+    expect(unset.allowed ? "" : unset.reason).toContain(
+      'AI agent access is off for the VM "demo"',
+    )
   })
 
   it("is named winvm, says how to pick a VM, and answers a call without instance with the VMs there are", async () => {
@@ -881,12 +886,6 @@ describe("helpers", () => {
     expect(c.endsWith("b".repeat(30))).toBe(true)
     expect(c).toContain("160 characters left out")
     expect(clip("short", 40)).toBe("short")
-  })
-
-  it("wants absolute Mac paths", () => {
-    expect(macPath("/tmp/x")).toBe("/tmp/x")
-    expect(macPath("~/x").endsWith("/x")).toBe(true)
-    expect(() => macPath("x")).toThrow("absolute")
   })
 
   it("sends a PowerShell script on stdin, so its length and characters survive", () => {
@@ -1027,9 +1026,9 @@ describe("the screen tools through the real executor", () => {
   const toolsFor = (screen: Computer): Tools =>
     new Tools(
       {
-        check: () => null,
+        presence: () => ({ exists: true, running: true, others: [] }),
         instances: () => [{ name: "t", running: true }],
-        authorize: authorizeAgentCall,
+        ...ALLOW_ALL,
         guest: (name) => ({
           name,
           screen,

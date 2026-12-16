@@ -11,8 +11,8 @@ import {
 import type { DirListing, ExecOptions, ExecResponse } from "../src/agent"
 import type { Result } from "../src/cua"
 import type { AgentLike, Deps, Guest, ScreenLike } from "../src/mcp"
-import { authorizeAgentCall } from "../src/mcp"
 import { claimHttpMcp, MCP_PATH, parsePort, startHttpMcp } from "../src/mcphttp"
+import { ALLOW_ALL } from "./fakes/access"
 
 class FakeAgent implements AgentLike {
   wait: Promise<void> = Promise.resolve()
@@ -53,12 +53,12 @@ class FakeAgent implements AgentLike {
     return Promise.resolve({ path })
   }
 
-  putFile(): Promise<{ bytes: number; ms: number }> {
+  put(): Promise<{ bytes: number; ms: number }> {
     return Promise.resolve({ bytes: 0, ms: 1 })
   }
 
-  getFile(): Promise<number> {
-    return Promise.resolve(0)
+  download(): Promise<ReadableStream<Uint8Array>> {
+    return Promise.resolve(new ReadableStream<Uint8Array>())
   }
 
   pwsh(): Promise<{
@@ -117,12 +117,12 @@ const deps = (agent: FakeAgent): Deps => {
     agentIfUp: () => Promise.resolve(agent),
   }
   return {
-    check: () => null,
+    presence: () => ({ exists: true, running: true, others: [] }),
     instances: () => [
       { name: "demo", running: true },
       { name: "other", running: true },
     ],
-    authorize: authorizeAgentCall,
+    ...ALLOW_ALL,
     guest: () => guest,
     active: async (_name, work) => await work,
   }
