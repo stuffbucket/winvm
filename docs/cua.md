@@ -219,7 +219,14 @@ settings, `~/.config`, `~/.local`, `~/.cache`, `~/.ssh`, `~/Library`, hidden
 files and system folders are always refused. Desktop, Documents, Downloads
 and iCloud Drive can only be allowed for every VM, not for one. A folder copy
 is checked entry by entry before the first byte moves: if any file is refused,
-or is a symbolic link or has other hard links, nothing is copied.
+or is a symbolic link or has other hard links, nothing is copied. Allowed
+folders must be in your home folder or under `/Volumes`.
+
+The MCP server never opens Mac files itself. The VM's keeper does every read
+and write over `files.sock` in the VM's keeper folder, confined to the folder
+rule that allowed it, so a macOS privacy prompt names winvm rather than the
+app that started the agent. Copies need keeper protocol 4; a VM started under
+an older keeper refuses them until you stop and start it.
 
 A refused call is a tool error that says what was refused, on which VM, and
 the level it has, for example:
