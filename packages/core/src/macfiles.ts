@@ -1,9 +1,8 @@
-import { randomBytes } from "node:crypto"
-import { constants, lstatSync, readdirSync, realpathSync } from "node:fs"
-import { mkdir, open, rename, rm } from "node:fs/promises"
-import { dirname, join } from "node:path"
-
 import type { MacGrant } from "./agentpolicy"
+import * as broker from "./filebroker"
+import { KEEPER_PROTOCOL } from "./keeper"
+import { keeperHello } from "./kept"
+import type { Paths } from "./paths"
 
 export class MacFileError extends Error {}
 
@@ -12,120 +11,139 @@ export interface MacEntry {
   readonly dir: boolean
 }
 
+export interface MacFile {
+  readonly size: number
+  readonly body: ReadableStream<Uint8Array>
+}
+
+export interface MacFiles {
+  list(g: MacGrant): Promise<readonly MacEntry[]>
+  read(g: MacGrant): Promise<MacFile>
+  mkdir(g: MacGrant): Promise<void>
+  write(
+    g: MacGrant,
+    body: ReadableStream<Uint8Array>,
+    size: number,
+  ): Promise<number>
+}
+
 const MAX_DEPTH = 64
 const MAX_ENTRIES = 100_000
 
-const pathOf = (g: MacGrant): string =>
-  g.relative === "" ? g.root : join(g.root, g.relative)
+const shown = (g: MacGrant): string =>
+  g.relative === "" ? g.root : `${g.root}/${g.relative}`
 
-const fold = (p: string): string => p.normalize("NFC").toLowerCase()
+const below = (relative: string, name: string): string =>
+  relative === "" || name === "" ? relative + name : `${relative}/${name}`
 
-function existing(path: string): string {
-  for (let p = path; ; p = dirname(p)) {
-    try {
-      lstatSync(p)
-      return p
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-      if (dirname(p) === p) return p
-    }
-  }
+function refusal(g: MacGrant, error: unknown): unknown {
+  if (!(error instanceof broker.FileBrokerError)) return error
+  if (error.code === "not-found")
+    return new MacFileError(`${shown(g)} doesn't exist on the Mac`)
+  return new MacFileError(`${shown(g)}: ${error.message}`)
 }
 
-function direct(path: string): void {
-  const have = existing(path)
-  if (fold(realpathSync.native(have)) !== fold(have))
-    throw new MacFileError(`${path} is reached through a symbolic link`)
-}
-
-function entry(path: string): "file" | "dir" {
-  const st = lstatSync(path)
-  if (st.isSymbolicLink())
+function plain(path: string, kind: broker.FileKind, links: number): void {
+  if (kind === "symlink")
     throw new MacFileError(`${path} is a symbolic link; links aren't copied`)
-  if (st.isDirectory()) return "dir"
-  if (!st.isFile())
+  if (kind === "other")
     throw new MacFileError(`${path} isn't a regular file or folder`)
-  if (st.nlink > 1)
+  if (kind === "file" && links > 1)
     throw new MacFileError(`${path} has other hard links; it isn't copied`)
-  return "file"
 }
 
-export function macList(g: MacGrant): readonly MacEntry[] {
-  const top = pathOf(g)
-  try {
-    lstatSync(top)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      throw new MacFileError(`${top} doesn't exist on the Mac`)
-    throw error
-  }
-  direct(top)
-  const out: MacEntry[] = []
-  const walk = (relative: string, depth: number): void => {
-    if (depth > MAX_DEPTH)
-      throw new MacFileError(
-        `${top} is deeper than ${String(MAX_DEPTH)} folders`,
-      )
-    const path = relative === "" ? top : join(top, relative)
-    const kind = entry(path)
-    out.push({ relative, dir: kind === "dir" })
-    if (out.length > MAX_ENTRIES)
-      throw new MacFileError(
-        `${top} holds more than ${String(MAX_ENTRIES)} entries`,
-      )
-    if (kind === "dir")
-      for (const name of readdirSync(path).sort())
-        walk(relative === "" ? name : join(relative, name), depth + 1)
-  }
-  walk("", 0)
-  return out
+function streamOf(
+  source: AsyncIterable<Uint8Array>,
+): ReadableStream<Uint8Array> {
+  const chunks = source[Symbol.asyncIterator]()
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await chunks.next()
+      if (next.done === true) controller.close()
+      else controller.enqueue(next.value)
+    },
+    async cancel() {
+      await chunks.return?.()
+    },
+  })
 }
 
-export function macRead(g: MacGrant): Blob {
-  const path = pathOf(g)
-  direct(path)
-  if (entry(path) !== "file") throw new MacFileError(`${path} is a folder`)
-  return Bun.file(path)
-}
-
-export async function macMkdir(g: MacGrant): Promise<void> {
-  const path = pathOf(g)
-  direct(path)
-  await mkdir(path, { recursive: true })
-  direct(path)
-}
-
-export async function macWrite(
-  g: MacGrant,
-  body: ReadableStream<Uint8Array>,
-): Promise<number> {
-  const path = pathOf(g)
-  const parent = dirname(path)
-  direct(path)
-  await mkdir(parent, { recursive: true })
-  direct(path)
-  const temp = join(parent, `.winvm-${randomBytes(12).toString("hex")}.part`)
-  const file = await open(
-    temp,
-    constants.O_WRONLY |
-      constants.O_CREAT |
-      constants.O_EXCL |
-      constants.O_NOFOLLOW,
-    0o644,
-  )
-  let n = 0
-  try {
+export function brokerFiles(socket: string, signal?: AbortSignal): MacFiles {
+  const target = (g: MacGrant, relative = g.relative): broker.Target => ({
+    socket,
+    root: g.rule,
+    path: relative,
+    ...(signal === undefined ? {} : { signal }),
+  })
+  const guarded = async <T>(
+    g: MacGrant,
+    work: () => Promise<T>,
+  ): Promise<T> => {
     try {
-      for await (const chunk of body) {
-        n += chunk.length
-        await file.write(chunk)
-      }
-    } finally {
-      await file.close()
+      return await work()
+    } catch (error) {
+      throw refusal(g, error)
     }
-    await rename(temp, path)
-    return n
-  } finally {
-    await rm(temp, { force: true })
   }
+  const list = async (g: MacGrant): Promise<readonly MacEntry[]> => {
+    const top = await broker.stat(target(g))
+    plain(shown(g), top.kind, top.links)
+    const out: MacEntry[] = [{ relative: "", dir: top.kind === "dir" }]
+    const walk = async (relative: string, depth: number): Promise<void> => {
+      const path = below(shown(g), relative)
+      if (depth > MAX_DEPTH)
+        throw new MacFileError(
+          `${shown(g)} is deeper than ${String(MAX_DEPTH)} folders`,
+        )
+      const l = await broker.list(target(g, below(g.relative, relative)))
+      if (l.truncated)
+        throw new MacFileError(`${path} holds too many entries to copy`)
+      for (const e of l.entries) {
+        const child = below(relative, e.name)
+        plain(below(shown(g), child), e.kind, e.links)
+        out.push({ relative: child, dir: e.kind === "dir" })
+        if (out.length > MAX_ENTRIES)
+          throw new MacFileError(
+            `${shown(g)} holds more than ${String(MAX_ENTRIES)} entries`,
+          )
+        if (e.kind === "dir") await walk(child, depth + 1)
+      }
+    }
+    if (top.kind === "dir") await walk("", 0)
+    return out
+  }
+  return {
+    list: async (g) => await guarded(g, async () => await list(g)),
+    read: async (g) =>
+      await guarded(g, async () => {
+        const got = await broker.readFile(target(g))
+        return { size: got.size, body: streamOf(got.body) }
+      }),
+    mkdir: async (g) =>
+      await guarded(g, async () => {
+        await broker.mkdir(target(g))
+      }),
+    write: async (g, body, size) =>
+      await guarded(
+        g,
+        async () => (await broker.writeFile(target(g), body, size)).size,
+      ),
+  }
+}
+
+export async function keeperFiles(
+  name: string,
+  p: Paths,
+  signal?: AbortSignal,
+): Promise<MacFiles> {
+  const hello = await keeperHello(p)
+  if (hello === null)
+    throw new MacFileError(
+      `the keeper for "${name}" isn't answering, so Mac files can't be copied; start the VM with winvm start -i ${name}`,
+    )
+  if (hello.protocol < KEEPER_PROTOCOL)
+    throw new MacFileError(
+      `the keeper running for "${name}" speaks protocol ${String(hello.protocol)}, older than this winvm's ${String(KEEPER_PROTOCOL)}, so it can't copy Mac files; stop and start the VM "${name}" to update its keeper, then copy again`,
+    )
+  return brokerFiles(broker.filesSocket(p), signal)
 }

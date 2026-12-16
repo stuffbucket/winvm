@@ -57,8 +57,8 @@ class FakeAgent implements AgentLike {
     return Promise.resolve({ bytes: 0, ms: 1 })
   }
 
-  download(): Promise<ReadableStream<Uint8Array>> {
-    return Promise.resolve(new ReadableStream<Uint8Array>())
+  stream(): Promise<{ size: number; body: ReadableStream<Uint8Array> }> {
+    return Promise.resolve({ size: 0, body: new ReadableStream<Uint8Array>() })
   }
 
   pwsh(): Promise<{

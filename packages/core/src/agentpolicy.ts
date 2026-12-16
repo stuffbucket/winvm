@@ -116,6 +116,7 @@ export interface Grant {
 export interface MacGrant {
   readonly allowed: true
   readonly root: string
+  readonly rule: string
   readonly relative: string
   readonly op: Op
   readonly from: Source
@@ -243,7 +244,11 @@ function hardDenies(env: Env): readonly HardDeny[] {
     ].map((p) => ({ root: at(p), why: "Claude's settings" })),
     { root: at("~/.ssh"), why: "SSH keys" },
     { root: at("~/Library"), why: "your Library folder", except: at(ICLOUD) },
-    ...SYSTEM.map((p) => ({ root: parts(p), why: "a system folder" })),
+    ...SYSTEM.map((p) => ({
+      root: parts(p),
+      why: "a system folder",
+      except: parts(homeOf(env)),
+    })),
   ]
 }
 
@@ -512,6 +517,7 @@ function decideMac(
   return {
     allowed: true,
     root: `/${best.root.join("/")}`,
+    rule: best.rule.from === "built-in" ? "transfer" : best.rule.path,
     relative: abs.slice(best.root.length).join("/"),
     op,
     from: best.rule.from,

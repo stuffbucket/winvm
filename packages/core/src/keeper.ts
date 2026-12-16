@@ -41,7 +41,7 @@ export interface FoundKeeper {
 export const KEEPER_BINARY = "winvm-keeper"
 export const KEEPER_PREFIX = "co.stuffbucket.winvm.keeper."
 export const KEEPER_EXIT_TIMEOUT = 60
-export const KEEPER_PROTOCOL = 3
+export const KEEPER_PROTOCOL = 4
 export const KEEPER_DIR = "keeper"
 const FRESH_MS = 60_000
 const APP_BUNDLE_ID = "co.stuffbucket.winvm"
@@ -453,6 +453,9 @@ const OP_PROTOCOL: Readonly<Record<string, number>> = {
   "launch-sidecar": 2,
   kill: 2,
   "exit-when-idle": 2,
+  service: 3,
+  "service-stop": 3,
+  "host-end": 3,
 }
 
 export const protocolFor = (op: unknown): number =>

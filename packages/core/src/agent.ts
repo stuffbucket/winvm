@@ -198,25 +198,44 @@ export class AgentClient {
   }
 
   async get(guestPath: string, timeoutMs = 600_000): Promise<Uint8Array> {
-    const r = await this.req(
+    const r = await this.file(guestPath, timeoutMs)
+    return new Uint8Array(await r.arrayBuffer())
+  }
+
+  private async file(guestPath: string, timeoutMs: number): Promise<Response> {
+    return await this.req(
       "GET",
       `/file?path=${encodeURIComponent(guestPath)}`,
       undefined,
       timeoutMs,
     )
-    return new Uint8Array(await r.arrayBuffer())
+  }
+
+  async stream(
+    guestPath: string,
+    timeoutMs = 600_000,
+  ): Promise<{
+    readonly size: number
+    readonly body: ReadableStream<Uint8Array>
+  }> {
+    const r = await this.file(guestPath, timeoutMs)
+    const body = r.body ?? new ReadableStream<Uint8Array>()
+    const size = Number(r.headers.get("content-length") ?? Number.NaN)
+    if (!Number.isSafeInteger(size) || size < 0) {
+      await body.cancel().catch(() => undefined)
+      throw new AgentError(
+        `agent GET /file: the guest didn't say how big ${guestPath} is`,
+        r.status,
+      )
+    }
+    return { size, body }
   }
 
   async download(
     guestPath: string,
     timeoutMs = 600_000,
   ): Promise<ReadableStream<Uint8Array>> {
-    const r = await this.req(
-      "GET",
-      `/file?path=${encodeURIComponent(guestPath)}`,
-      undefined,
-      timeoutMs,
-    )
+    const r = await this.file(guestPath, timeoutMs)
     return r.body ?? new ReadableStream<Uint8Array>()
   }
 

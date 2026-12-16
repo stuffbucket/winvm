@@ -1,12 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -109,8 +102,6 @@ class FakeGuestAgent implements AgentLike {
     argv: readonly string[]
     o: Readonly<Record<string, unknown>>
   }[] = []
-  readonly puts: [string, string][] = []
-  readonly gets: [string, string][] = []
   reply: ExecResponse = {
     code: 0,
     stdout: "hello\r\n",
@@ -182,17 +173,14 @@ class FakeGuestAgent implements AgentLike {
   async mkdir(path: string): Promise<{ path: string }> {
     return await Promise.resolve({ path })
   }
-  async put(
-    guest: string,
-    data: unknown,
-  ): Promise<{ bytes: number; ms: number }> {
-    const text = data instanceof Blob ? await data.text() : String(data)
-    this.puts.push([text, guest])
-    return { bytes: text.length, ms: 1 }
+  async put(): Promise<{ bytes: number; ms: number }> {
+    return await Promise.resolve({ bytes: 0, ms: 1 })
   }
-  async download(guest: string): Promise<ReadableStream<Uint8Array>> {
-    this.gets.push([guest, ""])
-    return await Promise.resolve(new Blob(["from windows"]).stream())
+  async stream(): Promise<{ size: number; body: ReadableStream<Uint8Array> }> {
+    return await Promise.resolve({
+      size: 0,
+      body: new ReadableStream<Uint8Array>(),
+    })
   }
 }
 
@@ -252,6 +240,7 @@ function fakeDeps(
         )
       },
       macAccess: o.macAccess ?? ALLOW_ALL.macAccess,
+      macFiles: ALLOW_ALL.macFiles,
       policy: o.policy ?? ALLOW_ALL.policy,
       guest,
       active: async (name, work) => {
@@ -607,67 +596,20 @@ describe("the tools", () => {
     ).toContain("uv_spawn")
   })
 
-  it("lists folders, copies both ways, and reports status", async () => {
-    const dir = realpathSync(mkdtempSync(resolve(tmpdir(), "winvm-mcp-files-")))
-    try {
-      const f = fakeDeps()
-      const tools = new Tools(f.deps, DEMO)
-      const l = text(await tools.call("list_files", {}))
-      expect(l).toContain("C:\\Users\\Administrator\\Desktop")
-      expect(l).toContain("<DIR>  work")
-      expect(l).toContain("1,234  notes.txt")
-      expect(l).toContain("desktop: C:\\Users\\Administrator\\Desktop")
-
-      mkdirSync(join(dir, "up", "sub"), { recursive: true })
-      writeFileSync(join(dir, "up", "a.txt"), "aa")
-      writeFileSync(join(dir, "up", "sub", "b.txt"), "bbb")
-      const copyProgress: number[] = []
-      expect(
-        text(
-          await tools.call(
-            "copy_to_windows",
-            {
-              mac_path: join(dir, "up"),
-              windows_path: "C:\\work\\up",
-            },
-            {
-              signal: new AbortController().signal,
-              report: (progress) => {
-                copyProgress.push(progress.progress)
-                return Promise.resolve()
-              },
-            },
-          ),
-        ),
-      ).toContain("2 files, 5 bytes")
-      expect(copyProgress).toEqual([1, 2])
-      expect(f.agent.puts.map(([, g]) => g).sort()).toEqual([
-        "C:\\work\\up\\a.txt",
-        "C:\\work\\up\\sub\\b.txt",
-      ])
-      const missing = await tools.call("copy_to_windows", {
-        mac_path: join(dir, "nope"),
-        windows_path: "C:\\x",
-      })
-      expect(missing.isError).toBe(true)
-      expect(text(missing)).toContain("doesn't exist on the Mac")
-
-      const got = await tools.call("copy_from_windows", {
-        windows_path: "C:\\work\\notes.txt",
-        mac_path: join(dir, "notes.txt"),
-      })
-      expect(text(got)).toContain("12 bytes")
-      expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe("from windows")
-
-      const st = text(await tools.call("status", {}))
-      expect(st).toContain("Instance demo is running.")
-      expect(st).toContain(
-        "Screen 1920x1080; screenshots 1280x720 (scale 0.6667).",
-      )
-      expect(st).toContain("Windows: Windows 11 Pro 24H2 (10.0.26100.4349).")
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+  it("lists folders and reports status", async () => {
+    const f = fakeDeps()
+    const tools = new Tools(f.deps, DEMO)
+    const l = text(await tools.call("list_files", {}))
+    expect(l).toContain("C:\\Users\\Administrator\\Desktop")
+    expect(l).toContain("<DIR>  work")
+    expect(l).toContain("1,234  notes.txt")
+    expect(l).toContain("desktop: C:\\Users\\Administrator\\Desktop")
+    const st = text(await tools.call("status", {}))
+    expect(st).toContain("Instance demo is running.")
+    expect(st).toContain(
+      "Screen 1920x1080; screenshots 1280x720 (scale 0.6667).",
+    )
+    expect(st).toContain("Windows: Windows 11 Pro 24H2 (10.0.26100.4349).")
   })
 
   it("uses the instance a call names, else its default", async () => {

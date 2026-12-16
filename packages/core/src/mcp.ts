@@ -32,6 +32,7 @@ import type { Block, Result } from "./cua"
 import { Computer, DEFAULT_BOX } from "./cua"
 import { Extras, selectorSchema } from "./cuacmds"
 import { releaseVersion } from "./identity"
+import { keeperFiles, type MacFiles } from "./macfiles"
 import { listInstances, pathsFor, readMeta } from "./paths"
 import * as qemu from "./qemu"
 import * as watcher from "./watch"
@@ -92,6 +93,7 @@ export interface Deps {
   instances(): readonly InstanceState[]
   authorize: typeof authorizeAgentCall
   macAccess(instance: string, path: string, op: Op): MacDecision
+  macFiles(instance: string, signal?: AbortSignal): Promise<MacFiles>
   policy(): Loaded
   guest(name: string): Guest
   active<T>(name: string, work: Promise<T>): Promise<T>
@@ -132,6 +134,8 @@ export function realDeps(): Deps {
       })),
     authorize: authorizeAgentCall,
     macAccess: (instance, path, op) => macAccess(instance, path, op),
+    macFiles: async (instance, signal) =>
+      await keeperFiles(instance, pathsFor(instance), signal),
     policy: () => loadPolicy(),
     guest: (name) => {
       const pid = qemuPid(name)
@@ -773,6 +777,8 @@ export class Tools {
     }
     const macAccessFor = (path: string, op: Op): MacDecision =>
       this.deps.macAccess(g.name, path, op)
+    const macFilesFor = async (): Promise<MacFiles> =>
+      await this.deps.macFiles(g.name, context?.signal)
     const copyOptions =
       context === undefined
         ? {}
@@ -934,6 +940,7 @@ export class Tools {
         const got = await copyToWindows(
           async () => await g.agent(),
           macAccessFor,
+          macFilesFor,
           from,
           to,
           copyOptions,
@@ -948,6 +955,7 @@ export class Tools {
         const got = await copyFromWindows(
           await g.agent(),
           macAccessFor,
+          macFilesFor,
           from,
           to,
           copyOptions,

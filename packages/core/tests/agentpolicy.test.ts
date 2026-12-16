@@ -189,6 +189,7 @@ describe("Mac folders", () => {
     expect(m).toEqual({
       allowed: true,
       root: `${HOME}/winvm-transfer/test`,
+      rule: "transfer",
       relative: "a/b.txt",
       op: "write",
       from: "built-in",

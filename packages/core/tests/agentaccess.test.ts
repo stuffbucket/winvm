@@ -4,12 +4,14 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -17,20 +19,23 @@ import type { DirListing, ExecResponse } from "../src/agent"
 import { AgentError } from "../src/agent"
 import {
   admit,
-  authorize,
   check,
   LEVELS,
   type Level,
   loadPolicy,
-  type MacDecision,
   macAccess,
-  type Op,
 } from "../src/agentpolicy"
 import type { Result } from "../src/cua"
 import { callTool, cuaHandler } from "../src/cuacmds"
+import { KEEPER_PROTOCOL } from "../src/keeper"
+import { keeperDir, keeperSocket } from "../src/kept"
+import { brokerFiles, keeperFiles, type MacFiles } from "../src/macfiles"
 import type { AgentLike, Deps, ToolResult } from "../src/mcp"
 import { Tools } from "../src/mcp"
+import type { Paths } from "../src/paths"
 import { settingsPath } from "../src/settings"
+import { ALLOW_ALL } from "./fakes/access"
+import { type Broker, brokerUsable, startBroker } from "./fakes/broker"
 
 const HOME = "/Users/tester"
 const PREFIX = resolve(tmpdir(), "winvm-agentaccess-")
@@ -66,7 +71,7 @@ type Tree = Readonly<Record<string, readonly { name: string; dir: boolean }[]>>
 class FakeAgent implements AgentLike {
   readonly puts: string[] = []
   readonly mkdirs: string[] = []
-  readonly downloads: string[] = []
+  readonly streams: string[] = []
   execs = 0
   private readonly tree: Tree
   constructor(tree: Tree = {}) {
@@ -116,19 +121,23 @@ class FakeAgent implements AgentLike {
   }
   async put(
     guest: string,
-    data: unknown,
+    data: ReadableStream<Uint8Array>,
   ): Promise<{ bytes: number; ms: number }> {
-    this.puts.push(guest)
-    return { bytes: data instanceof Blob ? data.size : 0, ms: 1 }
+    const body = await new Response(data).text()
+    this.puts.push(`${guest}=${body}`)
+    return { bytes: body.length, ms: 1 }
   }
-  async download(guest: string): Promise<ReadableStream<Uint8Array>> {
-    this.downloads.push(guest)
-    return await Promise.resolve(new Blob([`data of ${guest}`]).stream())
+  async stream(
+    guest: string,
+  ): Promise<{ size: number; body: ReadableStream<Uint8Array> }> {
+    this.streams.push(guest)
+    const data = new Blob([`data of ${guest}`])
+    return await Promise.resolve({ size: data.size, body: data.stream() })
   }
 }
 
 function setup(
-  o: { readonly agent?: FakeAgent; readonly mac?: Deps["macAccess"] } = {},
+  o: { readonly agent?: FakeAgent; readonly files?: Deps["macFiles"] } = {},
 ): { tools: Tools; acted: string[]; agent: FakeAgent } {
   const acted: string[] = []
   const agent = o.agent ?? new FakeAgent({ "": [] })
@@ -143,11 +152,9 @@ function setup(
       { name: "ui", running: false },
     ],
     authorize: (iface, instance, tool, input) =>
-      o.mac === undefined
-        ? check(iface, instance, tool, input, env)
-        : authorize(iface, instance, tool, env),
-    macAccess:
-      o.mac ?? ((instance, path, op) => macAccess(instance, path, op, env)),
+      check(iface, instance, tool, input, env),
+    macAccess: (instance, path, op) => macAccess(instance, path, op, env),
+    macFiles: o.files ?? ALLOW_ALL.macFiles,
     policy: () => loadPolicy(env),
     guest: (name) => ({
       name,
@@ -315,145 +322,216 @@ describe("the copy tools under the agent policy", () => {
       'AI agents may not write to ~/Documents/x.txt for the VM "demo"; its transfer folder is ~/winvm-transfer/demo.',
     )
     expect(agent.puts).toEqual([])
-    expect(agent.downloads).toEqual([])
+    expect(agent.streams).toEqual([])
   })
-
-  const notSecret = (_instance: string, path: string, op: Op): MacDecision =>
-    path.includes("secret")
-      ? { allowed: false, reason: `${path} is off-limits.` }
-      : {
-          allowed: true,
-          root: path,
-          relative: "",
-          op,
-          from: "winvm",
-          protectedByMacOS: false,
-        }
-
-  it("refuse a whole folder before the first byte when one entry is denied", async () => {
-    writeAgents({ winvm: { mcp: "full" } })
-    mkdirSync(join(dir, "up", "sub"), { recursive: true })
-    writeFileSync(join(dir, "up", "a.txt"), "a")
-    writeFileSync(join(dir, "up", "sub", "secret.txt"), "s")
-    const agent = new FakeAgent({
-      "C:\\w": [
-        { name: "a.txt", dir: false },
-        { name: "deep", dir: true },
-      ],
-      "C:\\w\\deep": [{ name: "secret.txt", dir: false }],
-    })
-    const { tools } = setup({ agent, mac: notSecret })
-    const up = await tools.call("copy_to_windows", {
-      instance: "demo",
-      mac_path: join(dir, "up"),
-      windows_path: "C:\\up",
-    })
-    expect(up.isError).toBe(true)
-    expect(text(up)).toBe(
-      `Nothing was copied. ${join(dir, "up", "sub", "secret.txt")} is off-limits.`,
-    )
-    expect(agent.mkdirs).toEqual([])
-    expect(agent.puts).toEqual([])
-    const down = await tools.call("copy_from_windows", {
-      instance: "demo",
-      windows_path: "C:\\w",
-      mac_path: join(dir, "down"),
-    })
-    expect(text(down)).toBe(
-      `Nothing was copied. ${join(dir, "down", "deep", "secret.txt")} is off-limits.`,
-    )
-    expect(agent.downloads).toEqual([])
-    expect(existsSync(join(dir, "down"))).toBe(false)
-  })
-
-  it("refuse symbolic and hard links in a Mac folder before sending anything", async () => {
-    writeAgents({ winvm: { mcp: "full" } })
-    const { tools, agent } = setup({ mac: notSecret })
-    mkdirSync(join(dir, "up"))
-    writeFileSync(join(dir, "up", "a.txt"), "a")
-    writeFileSync(join(dir, "elsewhere.txt"), "e")
-    symlinkSync(join(dir, "elsewhere.txt"), join(dir, "up", "z-link"))
-    const linked = await tools.call("copy_to_windows", {
-      instance: "demo",
-      mac_path: join(dir, "up"),
-      windows_path: "C:\\up",
-    })
-    expect(text(linked)).toContain("is a symbolic link")
-    rmSync(join(dir, "up", "z-link"))
-    linkSync(join(dir, "elsewhere.txt"), join(dir, "up", "z-hard"))
-    const hard = await tools.call("copy_to_windows", {
-      instance: "demo",
-      mac_path: join(dir, "up"),
-      windows_path: "C:\\up",
-    })
-    expect(text(hard)).toContain("has other hard links")
-    symlinkSync(join(dir, "up"), join(dir, "via"))
-    const via = await tools.call("copy_to_windows", {
-      instance: "demo",
-      mac_path: join(dir, "via", "a.txt"),
-      windows_path: "C:\\a.txt",
-    })
-    expect(text(via)).toContain("reached through a symbolic link")
-    expect(agent.puts).toEqual([])
-  })
-
-  it("make the VM's transfer folder the first time a copy needs it", async () => {
-    writeAgents({ winvm: { mcp: "full" } })
-    const transfer = (instance: string): string =>
-      join(dir, "winvm-transfer", instance)
-    const inTransfer = (
-      instance: string,
-      path: string,
-      op: Op,
-    ): MacDecision => {
-      const root = transfer(instance)
-      return path === root || path.startsWith(`${root}/`)
-        ? {
-            allowed: true,
-            root,
-            relative: path.slice(root.length + 1),
-            op,
-            from: "built-in",
-            protectedByMacOS: false,
-          }
-        : { allowed: false, reason: "outside the transfer folder" }
+  it("say a VM's keeper must restart when it predates the file broker", async () => {
+    const base = realpathSync(mkdtempSync("/tmp/wva-"))
+    const p = { dir: base } as Paths
+    try {
+      await expect(keeperFiles("demo", p)).rejects.toThrow(
+        'the keeper for "demo" isn\'t answering',
+      )
+      mkdirSync(keeperDir(p))
+      const server = createServer((socket) => {
+        socket.on("data", () => {
+          socket.end(
+            `${JSON.stringify({ ok: true, pid: 9, protocol: KEEPER_PROTOCOL - 1 })}\n`,
+          )
+        })
+      })
+      await new Promise<void>((ready) => {
+        server.listen(keeperSocket(p), ready)
+      })
+      try {
+        await expect(keeperFiles("demo", p)).rejects.toThrow(
+          `speaks protocol ${String(KEEPER_PROTOCOL - 1)}, older than this winvm's ${String(KEEPER_PROTOCOL)}, so it can't copy Mac files; stop and start the VM "demo" to update its keeper`,
+        )
+      } finally {
+        server.close()
+      }
+    } finally {
+      if (base.startsWith("/private/tmp/wva-"))
+        rmSync(base, { recursive: true, force: true })
     }
-    const agent = new FakeAgent({
-      "C:\\w": [
-        { name: "a.txt", dir: false },
-        { name: "sub", dir: true },
-      ],
-      "C:\\w\\sub": [{ name: "b.txt", dir: false }],
-    })
-    const { tools } = setup({ agent, mac: inTransfer })
-    const one = await tools.call("copy_from_windows", {
-      instance: "demo",
-      windows_path: "C:\\notes.txt",
-      mac_path: join(transfer("demo"), "notes.txt"),
-    })
-    expect(text(one)).toContain("bytes")
-    expect(readFileSync(join(transfer("demo"), "notes.txt"), "utf8")).toBe(
-      "data of C:\\notes.txt",
-    )
-    const tree = await tools.call("copy_from_windows", {
-      instance: "demo",
-      windows_path: "C:\\w",
-      mac_path: join(transfer("demo"), "w"),
-    })
-    expect(text(tree)).toContain("2 files")
-    expect(
-      readFileSync(join(transfer("demo"), "w", "sub", "b.txt"), "utf8"),
-    ).toBe("data of C:\\w\\sub\\b.txt")
-    expect(existsSync(transfer("ui"))).toBe(false)
-    const missing = await tools.call("copy_to_windows", {
-      instance: "ui",
-      mac_path: join(transfer("ui"), "report.docx"),
-      windows_path: "C:\\report.docx",
-    })
-    expect(text(missing)).toContain("doesn't exist on the Mac")
-    expect(existsSync(transfer("ui"))).toBe(true)
   })
 })
+
+describe.skipIf(!brokerUsable)(
+  "the copy tools through the keeper's file broker (needs native/keeper built: cargo build)",
+  () => {
+    let base = ""
+    let home = ""
+    let brokers: Map<string, Promise<Broker>> = new Map()
+
+    beforeEach(() => {
+      base = realpathSync(mkdtempSync("/tmp/wva-"))
+      home = join(base, "home")
+      mkdirSync(home)
+      env = { HOME: home, XDG_CONFIG_HOME: join(dir, "config") }
+      brokers = new Map()
+    })
+
+    afterEach(async () => {
+      for (const b of brokers.values()) (await b).stop()
+      if (base.startsWith("/private/tmp/wva-"))
+        rmSync(base, { recursive: true, force: true })
+    })
+
+    const files = async (instance: string): Promise<MacFiles> => {
+      const have =
+        brokers.get(instance) ??
+        startBroker({
+          home,
+          instance,
+          env: { XDG_CONFIG_HOME: join(dir, "config") },
+        })
+      brokers.set(instance, have)
+      return brokerFiles((await have).socket)
+    }
+
+    it("refuse a whole folder before the first byte when one entry is denied", async () => {
+      writeAgents({
+        winvm: {
+          mcp: "full",
+          folders: [
+            { path: "~/up", ops: ["read"] },
+            { path: "~/up/sub", ops: [] },
+            { path: "~/down", ops: ["write"] },
+            { path: "~/down/deep", ops: [] },
+          ],
+        },
+      })
+      mkdirSync(join(home, "up", "sub"), { recursive: true })
+      writeFileSync(join(home, "up", "a.txt"), "a")
+      writeFileSync(join(home, "up", "sub", "secret.txt"), "s")
+      const agent = new FakeAgent({
+        "C:\\w": [
+          { name: "a.txt", dir: false },
+          { name: "deep", dir: true },
+        ],
+        "C:\\w\\deep": [{ name: "secret.txt", dir: false }],
+      })
+      const { tools } = setup({ agent, files })
+      const up = await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~/up",
+        windows_path: "C:\\up",
+      })
+      expect(up.isError).toBe(true)
+      expect(text(up)).toStartWith("Nothing was copied. ")
+      expect(text(up)).toContain("agents may not read ~/up/sub")
+      expect(agent.mkdirs).toEqual([])
+      expect(agent.puts).toEqual([])
+      const down = await tools.call("copy_from_windows", {
+        instance: "demo",
+        windows_path: "C:\\w",
+        mac_path: "~/down",
+      })
+      expect(text(down)).toStartWith(
+        'Nothing was copied. AI agents may not write to ~/down/deep for the VM "demo".',
+      )
+      expect(agent.streams).toEqual([])
+      expect(existsSync(join(home, "down"))).toBe(false)
+    })
+
+    it("refuse symbolic and hard links in a Mac folder before sending anything", async () => {
+      writeAgents({
+        winvm: { mcp: "full", folders: [{ path: "~/up", ops: ["read"] }] },
+      })
+      const { tools, agent } = setup({ files })
+      mkdirSync(join(home, "up", "real"), { recursive: true })
+      writeFileSync(join(home, "up", "real", "a.txt"), "a")
+      writeFileSync(join(home, "elsewhere.txt"), "e")
+      symlinkSync(join(home, "elsewhere.txt"), join(home, "up", "z-link"))
+      const linked = await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~/up",
+        windows_path: "C:\\up",
+      })
+      expect(text(linked)).toContain("is a symbolic link")
+      rmSync(join(home, "up", "z-link"))
+      linkSync(join(home, "elsewhere.txt"), join(home, "up", "z-hard"))
+      const hard = await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~/up",
+        windows_path: "C:\\up",
+      })
+      expect(text(hard)).toContain("has other hard links")
+      rmSync(join(home, "up", "z-hard"))
+      symlinkSync(join(home, "up", "real"), join(home, "up", "via"))
+      const via = await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~/up/via/a.txt",
+        windows_path: "C:\\a.txt",
+      })
+      expect(text(via)).toContain("symbolic links are not followed")
+      expect(agent.puts).toEqual([])
+    })
+
+    it("copy both ways through the VM's transfer folder, made the first time a copy needs it", async () => {
+      writeAgents({ winvm: { mcp: "full" } })
+      const transfer = (instance: string): string =>
+        join(home, "winvm-transfer", instance)
+      const agent = new FakeAgent({
+        "C:\\w": [
+          { name: "a.txt", dir: false },
+          { name: "sub", dir: true },
+        ],
+        "C:\\w\\sub": [{ name: "b.txt", dir: false }],
+      })
+      const { tools } = setup({ agent, files })
+      const one = await tools.call("copy_from_windows", {
+        instance: "demo",
+        windows_path: "C:\\notes.txt",
+        mac_path: "~/winvm-transfer/demo/notes.txt",
+      })
+      expect(text(one)).toContain("20 bytes")
+      expect(readFileSync(join(transfer("demo"), "notes.txt"), "utf8")).toBe(
+        "data of C:\\notes.txt",
+      )
+      const tree = await tools.call("copy_from_windows", {
+        instance: "demo",
+        windows_path: "C:\\w",
+        mac_path: "~/winvm-transfer/demo/w",
+      })
+      expect(text(tree)).toContain("2 files")
+      expect(
+        readFileSync(join(transfer("demo"), "w", "sub", "b.txt"), "utf8"),
+      ).toBe("data of C:\\w\\sub\\b.txt")
+      const progress: number[] = []
+      const up = await tools.call(
+        "copy_to_windows",
+        {
+          instance: "demo",
+          mac_path: "~/winvm-transfer/demo/w",
+          windows_path: "C:\\up",
+        },
+        {
+          signal: new AbortController().signal,
+          report: (p) => {
+            progress.push(p.progress)
+            return Promise.resolve()
+          },
+        },
+      )
+      expect(text(up)).toContain("2 files, 40 bytes")
+      expect(progress).toEqual([1, 2])
+      expect(agent.puts.sort()).toEqual([
+        "C:\\up\\a.txt=data of C:\\w\\a.txt",
+        "C:\\up\\sub\\b.txt=data of C:\\w\\sub\\b.txt",
+      ])
+      expect(existsSync(transfer("ui"))).toBe(false)
+      const missing = await tools.call("copy_to_windows", {
+        instance: "ui",
+        mac_path: "~/winvm-transfer/ui/report.docx",
+        windows_path: "C:\\report.docx",
+      })
+      expect(text(missing)).toContain("doesn't exist on the Mac")
+      expect(existsSync(transfer("ui"))).toBe(true)
+      expect(readdirSync(transfer("demo")).sort()).toEqual(["notes.txt", "w"])
+    })
+  },
+)
 
 describe("cua under the agent policy", () => {
   const served = (): {

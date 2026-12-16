@@ -2,11 +2,11 @@ import { once } from "node:events"
 import { connect, type Socket } from "node:net"
 import { resolve } from "node:path"
 
+import { KEEPER_PROTOCOL } from "./keeper"
 import { keeperDir } from "./kept"
 import type { Paths } from "./paths"
 
-export const FILES_SOCKET = "files.sock"
-export const FILES_PROTOCOL = 4
+const FILES_SOCKET = "files.sock"
 
 export const filesSocket = (p: Paths): string =>
   resolve(keeperDir(p), FILES_SOCKET)
@@ -17,6 +17,7 @@ export interface Entry {
   readonly name: string
   readonly kind: FileKind
   readonly size: number
+  readonly links: number
 }
 
 export interface Listing {
@@ -170,12 +171,12 @@ async function open(
     if (code === "ENOENT" || code === "ECONNREFUSED")
       throw new FileBrokerError(
         "no-broker",
-        `${t.socket}: this VM's keeper has no file broker; it needs keeper protocol ${String(FILES_PROTOCOL)} or newer, so stop and start the VM`,
+        `${t.socket}: this VM's keeper has no file broker; it needs keeper protocol ${String(KEEPER_PROTOCOL)} or newer, so stop and start the VM`,
       )
     throw error
   }
   await wire.send(
-    `${JSON.stringify({ protocol: FILES_PROTOCOL, ...header, root: t.root, path: t.path })}\n`,
+    `${JSON.stringify({ protocol: KEEPER_PROTOCOL, ...header, root: t.root, path: t.path })}\n`,
   )
   return wire
 }

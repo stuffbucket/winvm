@@ -486,7 +486,7 @@ describe("a QEMU started detached, before the keeper", () => {
 describe("whether the keeper protects a VM", () => {
   const hello = (child: number | null, legacy = false): KeeperHello => ({
     pid: 9,
-    protocol: 3,
+    protocol: 4,
     version: "0.1.0",
     child:
       child === null
@@ -1023,7 +1023,7 @@ describe("the control service under the keeper", () => {
       socket.setEncoding("utf8")
       socket.on("data", () => {
         socket.end(
-          `${JSON.stringify({ ok: true, pid: 9, protocol: 3, child: null, service: null, hostEnding: true })}\n`,
+          `${JSON.stringify({ ok: true, pid: 9, protocol: 4, child: null, service: null, hostEnding: true })}\n`,
         )
       })
     })

@@ -333,6 +333,24 @@ describe("reliable file copies", () => {
     }
   })
 
+  it("streams a guest file with the size the guest announces, and refuses one without", async () => {
+    const spy = spyOn(globalThis, "fetch")
+    try {
+      spy.mockResolvedValueOnce(
+        new Response("hello", { headers: { "content-length": "5" } }),
+      )
+      const got = await client.stream("C:\\a.txt")
+      expect(got.size).toBe(5)
+      expect(await new Response(got.body).text()).toBe("hello")
+      spy.mockResolvedValueOnce(new Response(brokenBody()))
+      await expect(client.stream("C:\\b.txt")).rejects.toThrow(
+        "didn't say how big C:\\b.txt is",
+      )
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it("copies zero bytes without hanging, creates host parents, and replaces only on success", async () => {
     const source = resolve(dir, "empty-source")
     await client.put(source, "")

@@ -632,7 +632,7 @@ describe("keeperRequest", () => {
     })
     try {
       expect(await keeperRequest(path, { op: "hello" })).toEqual({ ok: true })
-      expect(JSON.parse(got)).toEqual({ op: "hello", protocol: 3 })
+      expect(JSON.parse(got)).toEqual({ op: "hello", protocol: 4 })
     } finally {
       await closing(server)
     }

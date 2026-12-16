@@ -1,19 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
-import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import {
-  existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
-  writeFileSync,
 } from "node:fs"
 import { resolve } from "node:path"
 
 import {
-  FILES_PROTOCOL,
   FileBrokerError,
   list,
   mkdir,
@@ -22,31 +17,10 @@ import {
   type Target,
   writeFile,
 } from "../src/filebroker"
-
-const keeper =
-  process.env.WINVM_TEST_KEEPER ??
-  resolve(
-    import.meta.dir,
-    "..",
-    "..",
-    "..",
-    "native",
-    "keeper",
-    "target",
-    "debug",
-    "winvm-keeper",
-  )
-
-function protocolOf(program: string): number {
-  if (process.platform !== "darwin" || !existsSync(program)) return 0
-  const out = spawnSync(program, ["version"], { encoding: "utf8" }).stdout
-  return Number(/protocol (\d+)/.exec(out)?.[1] ?? 0)
-}
-
-const usable = protocolOf(keeper) >= FILES_PROTOCOL
+import { type Broker, brokerUsable, startBroker } from "./fakes/broker"
 
 let base = ""
-let child: ChildProcess | null = null
+let broker: Broker | null = null
 let socket = ""
 
 const home = (): string => resolve(base, "home")
@@ -88,35 +62,17 @@ async function failure(work: Promise<unknown>): Promise<FileBrokerError> {
   throw new Error("expected a FileBrokerError")
 }
 
-describe.skipIf(!usable)(
+describe.skipIf(!brokerUsable)(
   "the keeper's file broker (needs native/keeper built: cargo build)",
   () => {
     beforeAll(async () => {
       base = realpathSync(mkdtempSync("/tmp/wfb-"))
-      const dir = resolve(home(), "winvm-state", "instances", "vm1", "keeper")
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(
-        resolve(dir, "spec.json"),
-        JSON.stringify({ instance: "vm1", lingerMs: 120_000 }),
-      )
-      socket = resolve(dir, "files.sock")
-      child = spawn(keeper, ["run", "--dir", dir, "--budget-ms", "10000"], {
-        env: {
-          HOME: home(),
-          WINVM_HOME: resolve(home(), "winvm-state"),
-          PATH: "/usr/bin:/bin",
-        },
-        stdio: "ignore",
-      })
-      const deadline = Date.now() + 5000
-      while (!existsSync(socket)) {
-        if (Date.now() > deadline) throw new Error("files.sock never appeared")
-        await Bun.sleep(20)
-      }
+      broker = await startBroker({ home: home(), instance: "vm1" })
+      socket = broker.socket
     })
 
     afterAll(() => {
-      child?.kill("SIGKILL")
+      broker?.stop()
       if (base.startsWith("/private/tmp/wfb-"))
         rmSync(base, { recursive: true, force: true })
     })
@@ -132,7 +88,7 @@ describe.skipIf(!usable)(
       expect(got.size).toBe(6)
       expect((await collect(got.body)).toString()).toBe("hello\n")
       expect(await list(at("notes"))).toEqual({
-        entries: [{ name: "a.txt", kind: "file", size: 6 }],
+        entries: [{ name: "a.txt", kind: "file", size: 6, links: 1 }],
         truncated: false,
       })
       expect(await stat(at("notes/a.txt"))).toEqual({

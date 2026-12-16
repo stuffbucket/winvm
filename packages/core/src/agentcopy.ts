@@ -10,13 +10,13 @@ import {
   windowsNameProblem,
 } from "./agentcmds"
 import type { MacDecision, MacGrant, Op } from "./agentpolicy"
-import { type MacEntry, macList, macMkdir, macRead, macWrite } from "./macfiles"
+import { type MacEntry, MacFileError, type MacFiles } from "./macfiles"
 
 export type MacAccess = (path: string, op: Op) => MacDecision
 
 export type CopyAgent = Pick<
   agent.AgentClient,
-  "list" | "mkdir" | "put" | "download"
+  "list" | "mkdir" | "put" | "stream"
 >
 
 class CopyDenied extends Error {}
@@ -34,10 +34,6 @@ function granted(access: MacAccess, path: string, op: Op): MacGrant {
   const d = access(path, op)
   if (!d.allowed) throw new CopyDenied(`Nothing was copied. ${d.reason}`)
   return d
-}
-
-async function transferFolder(g: MacGrant): Promise<void> {
-  if (g.from === "built-in") await macMkdir({ ...g, relative: "" })
 }
 
 function checkWindowsNames(top: string, entries: readonly MacEntry[]): void {
@@ -59,13 +55,18 @@ function checkWindowsNames(top: string, entries: readonly MacEntry[]): void {
 export async function copyToWindows(
   connect: () => Promise<CopyAgent>,
   access: MacAccess,
+  macFiles: () => Promise<MacFiles>,
   mac: string,
   to: string,
   options: TreeCopyOptions = {},
 ): Promise<Copied> {
   const top = granted(access, mac, "read")
-  await transferFolder(top)
-  const entries = macList(top)
+  const f = await macFiles()
+  const entries = await f.list(top).catch((error: unknown) => {
+    throw error instanceof MacFileError
+      ? new CopyDenied(`Nothing was copied. ${error.message}`)
+      : error
+  })
   const plan = entries.map((e) => ({
     e,
     g:
@@ -83,7 +84,12 @@ export async function copyToWindows(
       await guestFolder(c, dest)
       continue
     }
-    bytes += (await c.put(dest, macRead(g))).bytes
+    const file = await f.read(g)
+    try {
+      bytes += (await c.put(dest, file.body)).bytes
+    } finally {
+      await file.body.cancel().catch(() => undefined)
+    }
     files += 1
     await options.onFile?.(files, bytes, below(mac, e.relative))
   }
@@ -93,6 +99,7 @@ export async function copyToWindows(
 export async function copyFromWindows(
   c: CopyAgent,
   access: MacAccess,
+  macFiles: () => Promise<MacFiles>,
   from: string,
   mac: string,
   options: TreeCopyOptions = {},
@@ -110,20 +117,20 @@ export async function copyFromWindows(
         ? top
         : granted(access, below(mac, e.relative.join("/")), "write"),
   }))
-  await transferFolder(top)
+  const f = await macFiles()
   let files = 0
   let bytes = 0
   for (const { e, g } of plan) {
     options.signal?.throwIfAborted()
     if (e.dir) {
-      await macMkdir(g)
+      await f.mkdir(g)
       continue
     }
-    const body = await c.download(e.guest)
+    const got = await c.stream(e.guest)
     try {
-      bytes += await macWrite(g, body)
+      bytes += await f.write(g, got.body, got.size)
     } finally {
-      await body.cancel().catch(() => undefined)
+      await got.body.cancel().catch(() => undefined)
     }
     files += 1
     await options.onFile?.(files, bytes, e.guest)
