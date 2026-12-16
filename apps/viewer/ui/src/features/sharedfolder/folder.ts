@@ -1,5 +1,3 @@
-import type { Output } from "../../backend"
-import { outputText } from "../../backend"
 import type { SharedFolderStatus } from "../../model"
 
 export const statusArgs = (instance: string): string[] => [
@@ -43,22 +41,6 @@ export const installArgs = (instance: string): string[] => [
   "--restart",
   "--json",
 ]
-
-const marked = (out: Output, mark: string): readonly string[] =>
-  `${out.stderr}\n${out.stdout}`
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith(mark))
-    .map((l) => l.slice(mark.length).trim())
-    .filter((l) => l !== "")
-
-export function cliError(out: Output): string {
-  const errors = marked(out, "::error::")
-  return errors.length > 0 ? errors.join("\n") : outputText(out)
-}
-
-export const cliWarning = (out: Output): string =>
-  marked(out, "::warning::").join("\n")
 
 export function homePath(path: string, home: string | null): string {
   if (home === null || home === "" || home === "/") return path

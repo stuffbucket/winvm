@@ -990,3 +990,19 @@ export const outputText = (o: Output): string =>
     .filter((s) => s.trim() !== "")
     .join("\n")
     .trim()
+
+const marked = (out: Output, mark: string): readonly string[] =>
+  `${out.stderr}\n${out.stdout}`
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith(mark))
+    .map((l) => l.slice(mark.length).trim())
+    .filter((l) => l !== "")
+
+export function cliError(out: Output): string {
+  const errors = marked(out, "::error::")
+  return errors.length > 0 ? errors.join("\n") : outputText(out)
+}
+
+export const cliWarning = (out: Output): string =>
+  marked(out, "::warning::").join("\n")
