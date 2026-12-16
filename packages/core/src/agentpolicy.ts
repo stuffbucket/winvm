@@ -263,6 +263,9 @@ function hardDenied(path: readonly string[], env: Env): string | null {
   return null
 }
 
+const reachable = (path: readonly string[], env: Env): boolean =>
+  under(path, parts(homeOf(env))) || fold(path[0] ?? "") === "volumes"
+
 const isMacOSProtected = (path: readonly string[], env: Env): boolean =>
   MACOS_PROTECTED.some((p) => under(path, expand(p, env)))
 
@@ -289,6 +292,8 @@ function parseFolder(
   const denied = hardDenied(abs, env)
   if (denied !== null)
     return `${where}.path ${path}: ${denied} always off-limits to agents`
+  if (!reachable(abs, env))
+    return `${where}.path ${path} is outside your home folder and /Volumes, which agent copies can't reach`
   if (instance !== null && isMacOSProtected(abs, env))
     return `${where}.path ${path} is a folder macOS protects; it can only be allowed for every VM ("winvm"), not for "${instance}" alone`
   return { path, ops: ops as Op[] }

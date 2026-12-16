@@ -546,7 +546,7 @@ fn open(
     let root = walk(
         base,
         resolved.root,
-        create && resolved.rule.built_in,
+        create && resolved.rule.layer == policy::Layer::BuiltIn,
         denied,
     )?;
     Ok((root, resolved.rest))

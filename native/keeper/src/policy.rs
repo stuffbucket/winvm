@@ -3,6 +3,7 @@ use std::io;
 use std::path::Path;
 
 use serde_json::{Map, Value};
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
@@ -16,13 +17,20 @@ pub enum Base {
     Volumes,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    BuiltIn,
+    Winvm,
+    Instance,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub path: String,
-    pub place: Option<(Base, Vec<String>)>,
+    pub place: (Base, Vec<String>),
     pub read: bool,
     pub write: bool,
-    pub built_in: bool,
+    pub layer: Layer,
 }
 
 pub struct Resolved<'a> {
@@ -53,7 +61,7 @@ const ICLOUD: [&str; 3] = ["library", "mobile documents", "com~apple~clouddocs"]
 const PROTECTED: [&str; 3] = ["desktop", "documents", "downloads"];
 
 pub fn fold(name: &str) -> String {
-    name.to_lowercase()
+    name.nfc().collect::<String>().to_lowercase()
 }
 
 fn starts_with(path: &[String], prefix: &[String]) -> bool {
@@ -86,13 +94,13 @@ fn protected(base: Base, parts: &[String]) -> bool {
 pub fn transfer(instance: &str) -> Rule {
     Rule {
         path: format!("~/winvm-transfer/{instance}"),
-        place: Some((
+        place: (
             Base::Home,
             vec!["winvm-transfer".to_owned(), instance.to_owned()],
-        )),
+        ),
         read: true,
         write: true,
-        built_in: true,
+        layer: Layer::BuiltIn,
     }
 }
 
@@ -159,29 +167,34 @@ fn folder(v: &Value, at: &str, instance: bool, home: &[String]) -> Result<Rule, 
     if abs.iter().any(|c| c.starts_with('.')) {
         return Err(format!("{at}.path {path:?} has a hidden part"));
     }
-    let place = place(&abs, home);
-    let off_limits = match &place {
-        Some((base, parts)) => library_refused(*base, parts),
-        None => abs
-            .first()
-            .is_some_and(|c| SYSTEM.contains(&fold(c).as_str())),
+    let Some((base, parts)) = place(&abs, home) else {
+        return Err(
+            if abs
+                .first()
+                .is_some_and(|c| SYSTEM.contains(&fold(c).as_str()))
+            {
+                format!("{at}.path {path:?} is always off-limits")
+            } else {
+                format!("{at}.path {path:?} is outside your home folder and /Volumes")
+            },
+        );
     };
-    if off_limits {
+    if library_refused(base, &parts) {
         return Err(format!("{at}.path {path:?} is always off-limits"));
     }
-    if instance
-        && place
-            .as_ref()
-            .is_some_and(|(base, parts)| protected(*base, parts))
-    {
+    if instance && protected(base, &parts) {
         return Err(format!("{at}.path {path:?} is protected by macOS"));
     }
     Ok(Rule {
         path: path.to_owned(),
-        place,
+        place: (base, parts),
         read,
         write,
-        built_in: false,
+        layer: if instance {
+            Layer::Instance
+        } else {
+            Layer::Winvm
+        },
     })
 }
 
@@ -193,9 +206,9 @@ fn layer(
 ) -> Result<Vec<Rule>, String> {
     let empty = Map::new();
     let map = match v {
-        None | Some(Value::Null) => &empty,
         Some(Value::Object(map)) => map,
-        Some(_) => return Err(format!("{at} is not an object")),
+        None | Some(Value::Null) if !instance => &empty,
+        _ => return Err(format!("{at} is not an object")),
     };
     if let Some(extra) = map
         .keys()
@@ -272,35 +285,44 @@ pub fn resolve<'a>(
     access: Access,
 ) -> Result<Resolved<'a>, String> {
     let named = if root == "transfer" {
-        rules.iter().find(|r| r.built_in)
+        rules.iter().find(|r| r.layer == Layer::BuiltIn)
     } else {
         rules.iter().rev().find(|r| r.path == root)
     };
     let Some(named) = named else {
         return Err(format!("no folder rule is named {root:?}"));
     };
-    let Some((base, root_parts)) = &named.place else {
-        return Err(format!(
-            "{root} is outside your home folder and /Volumes, which the file broker doesn't reach"
-        ));
-    };
+    let (base, root_parts) = &named.place;
     let logical: Vec<String> = root_parts.iter().chain(parts).cloned().collect();
-    if library_refused(*base, &logical) {
+    decide(rules, *base, &logical, access)
+}
+
+pub fn decide<'a>(
+    rules: &'a [Rule],
+    base: Base,
+    logical: &[String],
+    access: Access,
+) -> Result<Resolved<'a>, String> {
+    if logical.iter().any(|p| p.starts_with('.')) {
+        return Err("hidden files and folders are always off-limits".to_owned());
+    }
+    if library_refused(base, logical) {
         return Err("your Library folder is always off-limits".to_owned());
     }
+    let skip_instance = protected(base, logical);
     let mut best: Option<(&Rule, &[String])> = None;
     for rule in rules {
-        if let Some((b, p)) = &rule.place {
-            if b == base
-                && starts_with(&logical, p)
-                && best.is_none_or(|(_, longest)| p.len() >= longest.len())
-            {
-                best = Some((rule, p));
-            }
+        let (b, p) = &rule.place;
+        if *b == base
+            && !(skip_instance && rule.layer == Layer::Instance)
+            && starts_with(logical, p)
+            && best.is_none_or(|(_, longest)| p.len() >= longest.len())
+        {
+            best = Some((rule, p));
         }
     }
     let Some((rule, rule_root)) = best else {
-        return Err(format!("no folder rule covers {root}"));
+        return Err("no folder rule covers that path".to_owned());
     };
     let allowed = match access {
         Access::Read => rule.read,
@@ -316,7 +338,7 @@ pub fn resolve<'a>(
     }
     Ok(Resolved {
         rule,
-        base: *base,
+        base,
         root: rule_root,
         rest: logical[rule_root.len()..].to_vec(),
     })
@@ -347,7 +369,7 @@ mod tests {
         assert_eq!(got.root, ["winvm-transfer", "vm1"]);
         assert_eq!(got.rest, ["a", "b"]);
         let by_path = resolve(&all, "~/winvm-transfer/vm1", &[], Access::Read).expect("by path");
-        assert!(by_path.rule.built_in);
+        assert_eq!(by_path.rule.layer, Layer::BuiltIn);
     }
 
     #[test]
@@ -411,13 +433,15 @@ mod tests {
     }
 
     #[test]
-    fn folders_outside_home_and_volumes_are_not_served() {
-        let all = rules(&json!({ "winvm": { "folders": [
-            { "path": "/Users/Shared", "ops": ["read"] },
-            { "path": "/Volumes/Stick", "ops": ["read"] },
-        ] } }))
+    fn folders_outside_home_and_volumes_are_refused() {
+        assert!(rules(
+            &json!({ "winvm": { "folders": [{ "path": "/Users/Shared", "ops": ["read"] }] } })
+        )
+        .is_err());
+        let all = rules(
+            &json!({ "winvm": { "folders": [{ "path": "/Volumes/Stick", "ops": ["read"] }] } }),
+        )
         .expect("valid");
-        assert!(resolve(&all, "/Users/Shared", &[], Access::Read).is_err());
         let stick = resolve(&all, "/Volumes/Stick", &parts("a"), Access::Read).expect("volume");
         assert_eq!(stick.base, Base::Volumes);
         assert_eq!(stick.root, ["Stick"]);
@@ -430,6 +454,60 @@ mod tests {
         assert!(resolve(&all, "~", &parts("Library/Keychains/x"), Access::Read).is_err());
         assert!(resolve(&all, "~", &parts("library/x"), Access::Read).is_err());
         assert!(resolve(&all, "~", &parts("Notes/x"), Access::Read).is_ok());
+    }
+
+    #[test]
+    fn the_cli_and_the_keeper_decide_the_shared_fixtures_alike() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/core/tests/fixtures/agent-policy");
+        let mut checked = 0;
+        for file in fs::read_dir(&dir).expect("fixtures") {
+            let file = file.expect("fixture").path();
+            if file.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let text = fs::read_to_string(&file).expect("readable fixture");
+            let cases: Vec<Value> = serde_json::from_str(&text).expect("fixture JSON");
+            for case in cases {
+                let name = format!("{}: {}", file.display(), case["name"]);
+                let parsed = parse(Some(&case["agents"]), &home(), "vm1");
+                if case["valid"] == Value::Bool(false) {
+                    assert!(parsed.is_err(), "{name} should be refused");
+                    checked += 1;
+                    continue;
+                }
+                let all = parsed.unwrap_or_else(|e| panic!("{name}: {e}"));
+                for q in case["queries"].as_array().into_iter().flatten() {
+                    let path = q["path"].as_str().expect("path");
+                    let access = if q["op"] == "read" {
+                        Access::Read
+                    } else {
+                        Access::Write
+                    };
+                    let got = absolute(path, &home())
+                        .and_then(|abs| place(&abs, &home()))
+                        .ok_or_else(|| "unreachable".to_owned())
+                        .and_then(|(base, parts)| decide(&all, base, &parts, access));
+                    let what = format!("{name}: {} {path}", q["op"]);
+                    let Ok(got) = got else {
+                        assert_eq!(q["allowed"], false, "{what} was refused");
+                        continue;
+                    };
+                    assert_eq!(q["allowed"], true, "{what} was allowed");
+                    let id = if got.rule.layer == Layer::BuiltIn {
+                        "transfer"
+                    } else {
+                        got.rule.path.as_str()
+                    };
+                    assert_eq!(q["rule"], id, "{what}");
+                    assert_eq!(q["relative"], got.rest.join("/"), "{what}");
+                    let again = resolve(&all, id, &got.rest, access).expect("by its rule id");
+                    assert_eq!(again.rule, got.rule, "{what}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 40, "only {checked} fixture checks ran");
     }
 
     #[test]

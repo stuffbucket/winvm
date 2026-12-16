@@ -1,0 +1,65 @@
+[
+  {
+    "name": "folders macOS protects are allowed only for every VM, and a VM's own rule never reaches them",
+    "agents": {
+      "winvm": {
+        "folders": [
+          { "path": "~/Documents", "ops": ["read"] },
+          {
+            "path": "~/Library/Mobile Documents/com~apple~CloudDocs",
+            "ops": ["read", "write"]
+          },
+          { "path": "/Volumes/Stick", "ops": ["read"] }
+        ]
+      },
+      "instances": {
+        "vm1": { "folders": [{ "path": "~", "ops": ["read", "write"] }] }
+      }
+    },
+    "queries": [
+      {
+        "path": "~/Documents/x.txt",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/Documents",
+        "relative": "x.txt"
+      },
+      {
+        "path": "~/documents/x.txt",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/Documents",
+        "relative": "x.txt"
+      },
+      { "path": "~/Documents/x.txt", "op": "write", "allowed": false },
+      { "path": "~/Downloads/a", "op": "read", "allowed": false },
+      { "path": "~/Desktop", "op": "read", "allowed": false },
+      {
+        "path": "~/Notes/a",
+        "op": "write",
+        "allowed": true,
+        "rule": "~",
+        "relative": "Notes/a"
+      },
+      {
+        "path": "~/Library/Mobile Documents/com~apple~CloudDocs/f",
+        "op": "write",
+        "allowed": true,
+        "rule": "~/Library/Mobile Documents/com~apple~CloudDocs",
+        "relative": "f"
+      },
+      { "path": "~/Library/Preferences/x", "op": "read", "allowed": false },
+      { "path": "~/library/x", "op": "read", "allowed": false },
+      {
+        "path": "/Volumes/Stick/a",
+        "op": "read",
+        "allowed": true,
+        "rule": "/Volumes/Stick",
+        "relative": "a"
+      },
+      { "path": "/Volumes/Other/a", "op": "read", "allowed": false },
+      { "path": "~/.ssh/id_ed25519", "op": "read", "allowed": false },
+      { "path": "~/Notes/.git/config", "op": "read", "allowed": false }
+    ]
+  }
+]

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "nothing configured allows only the VM's own transfer folder",
+    "agents": null,
+    "queries": [
+      {
+        "path": "~/winvm-transfer/vm1/a/b.txt",
+        "op": "write",
+        "allowed": true,
+        "rule": "transfer",
+        "relative": "a/b.txt"
+      },
+      {
+        "path": "~/winvm-transfer/vm1",
+        "op": "read",
+        "allowed": true,
+        "rule": "transfer",
+        "relative": ""
+      },
+      {
+        "path": "~/winvm-transfer/VM1/x",
+        "op": "read",
+        "allowed": true,
+        "rule": "transfer",
+        "relative": "x"
+      },
+      {
+        "path": "/Users/me/winvm-transfer/vm1/x",
+        "op": "write",
+        "allowed": true,
+        "rule": "transfer",
+        "relative": "x"
+      },
+      { "path": "~/winvm-transfer/vm2/a", "op": "read", "allowed": false },
+      { "path": "~/winvm-transfer/vm10/a", "op": "read", "allowed": false },
+      { "path": "~/winvm-transfer", "op": "read", "allowed": false },
+      { "path": "~/Projects/a", "op": "read", "allowed": false },
+      { "path": "/Users/Shared/a", "op": "read", "allowed": false }
+    ]
+  },
+  {
+    "name": "levels alone grant no folders",
+    "agents": {
+      "winvm": { "mcp": "full", "cua": "full" },
+      "instances": { "vm1": { "mcp": "observe" } }
+    },
+    "queries": [
+      {
+        "path": "~/winvm-transfer/vm1/a",
+        "op": "write",
+        "allowed": true,
+        "rule": "transfer",
+        "relative": "a"
+      },
+      { "path": "~/a", "op": "read", "allowed": false }
+    ]
+  }
+]

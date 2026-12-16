@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -18,6 +19,7 @@ import {
   type Level,
   loadPolicy,
   macAccess,
+  type Op,
   REQUIRES,
 } from "../src/agentpolicy"
 import { parseArgs } from "../src/args"
@@ -218,7 +220,6 @@ describe("Mac folders", () => {
   it("always deny winvm's, Claude's and the system's folders, whatever is allowed", () => {
     env.CLAUDE_CONFIG_DIR = `${HOME}/work/claude-config`
     writeAgents({
-      winvm: { folders: [{ path: "/", ops: ["read", "write"] }] },
       instances: { test: { folders: [{ path: "~", ops: ["read", "write"] }] } },
     })
     expect(macAccess("test", "~/work/report.docx", "write", env).allowed).toBe(
@@ -471,4 +472,47 @@ describe("forgetAgents", () => {
     forgetAgents("missing", env)
     expect(saved().agents).toEqual(kept)
   })
+})
+
+interface FixtureCase {
+  readonly name: string
+  readonly agents: unknown
+  readonly valid?: false
+  readonly queries?: readonly {
+    readonly path: string
+    readonly op: Op
+    readonly allowed: boolean
+    readonly rule?: string
+    readonly relative?: string
+  }[]
+}
+
+const FIXTURES = resolve(import.meta.dir, "fixtures", "agent-policy")
+
+describe("the policy fixtures the keeper shares", () => {
+  for (const file of readdirSync(FIXTURES).filter((f) => f.endsWith(".json")))
+    for (const c of JSON.parse(
+      readFileSync(resolve(FIXTURES, file), "utf8"),
+    ) as FixtureCase[])
+      it(`${file}: ${c.name}`, () => {
+        env = { HOME: "/Users/me", XDG_CONFIG_HOME: dir }
+        writeAgents(c.agents)
+        const loaded = loadPolicy(env)
+        if (c.valid === false) {
+          expect(loaded.error).not.toBeNull()
+          return
+        }
+        expect(loaded.error).toBeNull()
+        for (const q of c.queries ?? []) {
+          const d = macAccess("vm1", q.path, q.op, env)
+          const got = d.allowed
+            ? { allowed: true, rule: d.rule, relative: d.relative }
+            : { allowed: false }
+          expect({ query: `${q.op} ${q.path}`, ...got }).toEqual({
+            query: `${q.op} ${q.path}`,
+            allowed: q.allowed,
+            ...(q.allowed ? { rule: q.rule, relative: q.relative } : {}),
+          })
+        }
+      })
 })
