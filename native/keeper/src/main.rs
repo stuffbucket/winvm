@@ -1,7 +1,9 @@
 mod adopt;
 mod control;
+mod files;
 mod keeper;
 mod kq;
+mod policy;
 mod qmp;
 mod record;
 mod sock;
@@ -12,7 +14,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "usage: winvm-keeper run --dir DIR [--exit-timeout SECONDS] [--budget-ms MS]

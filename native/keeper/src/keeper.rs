@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::adopt;
 use crate::control::{self, PostError};
+use crate::files;
 use crate::kq::{Event, Kqueue};
 use crate::qmp;
 use crate::record::{self, Record};
@@ -105,6 +106,7 @@ struct Keeper {
     boot_session: Option<String>,
     connections: Vec<Connection>,
     stragglers: Vec<Child>,
+    _files: Option<files::Listening>,
     _lock: File,
 }
 
@@ -259,6 +261,9 @@ fn start(settings: Settings) -> Result<Option<Keeper>, Failure> {
         .instance
         .clone()
         .unwrap_or_else(|| default_instance(&dir));
+    let files = files::Listening::bind(&dir, files::Context::from_env(&dir, &instance))
+        .map_err(|e| eprintln!("winvm-keeper: {shown}/{}: {e}", files::SOCKET))
+        .ok();
     let mut keeper = Keeper {
         budget: settings.budget,
         linger: spec.linger_ms.map_or(DEFAULT_LINGER, Duration::from_millis),
@@ -280,6 +285,7 @@ fn start(settings: Settings) -> Result<Option<Keeper>, Failure> {
         boot_session: adopt::boot_session(),
         connections: Vec::new(),
         stragglers: Vec::new(),
+        _files: files,
         _lock: lock,
         dir,
     };

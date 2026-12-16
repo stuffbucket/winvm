@@ -537,7 +537,7 @@ fn the_control_socket_answers_hello_launch_kill_and_exit_when_idle() {
 
     let hello = request(&scratch, &json!({ "op": "hello" }));
     assert_eq!(hello["ok"], true);
-    assert_eq!(hello["protocol"], 3);
+    assert_eq!(hello["protocol"], 4);
     assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(hello["pid"], pid_of(&keeper));
     assert_eq!(hello["instance"], "test");
@@ -643,7 +643,7 @@ fn version_prints_the_version_and_protocol() {
     assert!(out.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        format!("winvm-keeper {} protocol 3", env!("CARGO_PKG_VERSION"))
+        format!("winvm-keeper {} protocol 4", env!("CARGO_PKG_VERSION"))
     );
 }
 
@@ -853,9 +853,9 @@ fn requests_with_unknown_fields_or_a_newer_protocol_are_refused() {
         request(&scratch, &json!({ "op": "hello", "protocol": 3 }))["ok"],
         true
     );
-    let newer = request(&scratch, &json!({ "op": "kill", "protocol": 4 }));
+    let newer = request(&scratch, &json!({ "op": "kill", "protocol": 5 }));
     assert_eq!(newer["ok"], false);
-    assert_eq!(newer["protocol"], 3);
+    assert_eq!(newer["protocol"], 4);
     assert_eq!(
         request(&scratch, &json!({ "op": "kill", "slot": "x" }))["ok"],
         false
@@ -1090,14 +1090,14 @@ fn hello_answers_a_newer_client_with_this_keepers_protocol() {
     let mut keeper = start(&scratch, 10_000);
     let hello = request(
         &scratch,
-        &json!({ "op": "hello", "protocol": 4, "client": "winvm 9" }),
+        &json!({ "op": "hello", "protocol": 5, "client": "winvm 9" }),
     );
     assert_eq!(hello["ok"], true, "{hello}");
-    assert_eq!(hello["protocol"], 3);
+    assert_eq!(hello["protocol"], 4);
     assert_eq!(hello["hostEnding"], false);
-    let kill = request(&scratch, &json!({ "op": "kill", "protocol": 4 }));
+    let kill = request(&scratch, &json!({ "op": "kill", "protocol": 5 }));
     assert_eq!(kill["ok"], false);
-    assert_eq!(kill["protocol"], 3);
+    assert_eq!(kill["protocol"], 4);
     assert_eq!(
         request(&scratch, &json!({ "op": "exit-when-idle" }))["ok"],
         true

@@ -1,4 +1,5 @@
 [graph]
+targets = ["aarch64-apple-darwin"]
 all-features = true
 
 [advisories]
@@ -14,6 +15,9 @@ allow = [
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
+skip = [
+    { crate = "io-lifetimes@2.0.4", reason = "cap-primitives 4.0.3 needs fs-set-times 0.20, which is still on io-lifetimes 2" },
+]
 
 [sources]
 unknown-registry = "deny"

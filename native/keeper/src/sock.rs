@@ -19,7 +19,7 @@ pub struct Server {
     path: PathBuf,
 }
 
-fn same_user(stream: &UnixStream) -> bool {
+pub fn same_user(stream: &UnixStream) -> bool {
     let mut uid: libc::uid_t = 0;
     let mut gid: libc::gid_t = 0;
     // SAFETY: the descriptor is a connected socket and both out-pointers are valid for writes.
