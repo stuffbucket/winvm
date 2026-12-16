@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test"
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs"
 import { resolve } from "node:path"
 
@@ -17,6 +19,8 @@ import {
   type Target,
   writeFile,
 } from "../src/filebroker"
+import { keeperEnv } from "../src/keeper"
+import { settingsPath } from "../src/settings"
 import { type Broker, brokerUsable, startBroker } from "./fakes/broker"
 
 let base = ""
@@ -172,6 +176,47 @@ describe.skipIf(!brokerUsable)(
     })
   },
 )
+
+describe.skipIf(!brokerUsable)("a file broker started by launchd", () => {
+  let own = ""
+
+  afterEach(() => {
+    if (own.startsWith("/private/tmp/wfb-"))
+      rmSync(own, { recursive: true, force: true })
+  })
+
+  it("reads the same settings as the CLI from only the environment the CLI hands it", async () => {
+    own = realpathSync(mkdtempSync("/tmp/wfb-"))
+    const cli = {
+      HOME: resolve(own, "home"),
+      XDG_CONFIG_HOME: resolve(own, "conf"),
+    }
+    mkdirSync(resolve(own, "conf", "winvm"), { recursive: true })
+    mkdirSync(resolve(own, "home", "Extra"), { recursive: true })
+    writeFileSync(
+      settingsPath(cli),
+      JSON.stringify({
+        agents: {
+          winvm: { folders: [{ path: "~/Extra", ops: ["read", "write"] }] },
+        },
+      }),
+    )
+    const b = await startBroker({
+      home: cli.HOME,
+      instance: "vm1",
+      env: keeperEnv(cli),
+    })
+    try {
+      const t = { socket: b.socket, root: "~/Extra", path: "x.txt" }
+      await writeFile(t, Buffer.from("x"), 1)
+      expect(readFileSync(resolve(cli.HOME, "Extra", "x.txt"), "utf8")).toBe(
+        "x",
+      )
+    } finally {
+      b.stop()
+    }
+  })
+})
 
 it("says when a VM's keeper has no file broker", async () => {
   const error = await failure(

@@ -180,7 +180,13 @@ describe.if(enabled)("a real launchd keeper job (WINVM_TEST_LAUNCHD=1)", () => {
       },
     }
     const launchd = launchctl()
-    const job = keeperJob({ label, program: keeper, dir, exitTimeout: 20 })
+    const job = keeperJob({
+      label,
+      program: keeper,
+      dir,
+      env: {},
+      exitTimeout: 20,
+    })
     expect(
       (await leasedStart("launchd-test", { launchd, job, spec })).state,
     ).toBe("started")

@@ -15,13 +15,14 @@ import {
   writeFileSync,
 } from "node:fs"
 import { connect } from "node:net"
-import { basename, dirname, resolve } from "node:path"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, resolve } from "node:path"
 
 import pinned from "../keeper.json"
 import { type HeldLease, holdsLease, LeaseNotHeld } from "./operation"
 import { home, pathsFor } from "./paths"
 import { download } from "./shell"
-import { dataDir } from "./xdg"
+import { configDir, dataDir } from "./xdg"
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -216,15 +217,37 @@ export interface KeeperJob {
   readonly AbandonProcessGroup: true
   readonly AssociatedBundleIdentifiers: readonly string[]
   readonly WorkingDirectory: string
+  readonly EnvironmentVariables: Readonly<Record<string, string>>
   readonly StandardOutPath: string
   readonly StandardErrorPath: string
   readonly Umask: number
+}
+
+const PASSED_ENV = [
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
+  "WINVM_HOME",
+  "CLAUDE_CONFIG_DIR",
+] as const
+
+export function keeperEnv(env: Env = process.env): Record<string, string> {
+  const out: Record<string, string> = {
+    HOME: env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir(),
+    XDG_CONFIG_HOME: dirname(configDir(env)),
+    XDG_DATA_HOME: dirname(dataDir(env)),
+  }
+  for (const name of PASSED_ENV) {
+    const value = env[name]
+    if (value !== undefined && isAbsolute(value)) out[name] = value
+  }
+  return out
 }
 
 export function keeperJob(o: {
   readonly label: string
   readonly program: string
   readonly dir: string
+  readonly env: Readonly<Record<string, string>>
   readonly exitTimeout?: number
 }): KeeperJob {
   const exitTimeout = o.exitTimeout ?? KEEPER_EXIT_TIMEOUT
@@ -248,6 +271,7 @@ export function keeperJob(o: {
     AbandonProcessGroup: true,
     AssociatedBundleIdentifiers: [APP_BUNDLE_ID],
     WorkingDirectory: o.dir,
+    EnvironmentVariables: o.env,
     StandardOutPath: log,
     StandardErrorPath: log,
     Umask: 0o077,

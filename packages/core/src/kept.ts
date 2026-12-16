@@ -10,6 +10,7 @@ import {
   KeeperBusy,
   type KeeperChild,
   type KeeperSpec,
+  keeperEnv,
   keeperHint,
   keeperJob,
   keeperLabel,
@@ -241,6 +242,7 @@ export async function openKeeper(
     label: keeperLabel(home(), name),
     program,
     dir: keeperDir(p),
+    env: keeperEnv(),
   })
   let deadline = Date.now() + OPEN_MS
   let retired = false

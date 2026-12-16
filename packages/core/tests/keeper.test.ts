@@ -28,6 +28,7 @@ import {
   KEEPER_PREFIX,
   KEEPER_PROTOCOL,
   KeeperBusy,
+  keeperEnv,
   keeperHint,
   keeperJob,
   keeperLabel,
@@ -46,6 +47,7 @@ import {
   withOperation,
 } from "../src/operation"
 import { home, pathsFor } from "../src/paths"
+import { settingsPath } from "../src/settings"
 
 let tmp = ""
 
@@ -91,6 +93,7 @@ describe("the keeper's launchd job", () => {
     label: "co.stuffbucket.winvm.keeper.abcd1234.default",
     program: "/k/0123456789ab/winvm-keeper",
     dir: "/i/default/keeper",
+    env: { HOME: "/Users/t" },
   })
 
   it("runs the keeper for one instance directory with the default exit timeout", () => {
@@ -125,10 +128,42 @@ describe("the keeper's launchd job", () => {
       label: "l",
       program: "/k",
       dir: "/d",
+      env: {},
       exitTimeout: 20,
     })
     expect(short.ExitTimeOut).toBe(20)
     expect(short.ProgramArguments.at(-1)).toBe("20")
+  })
+
+  it("hands launchd the CLI's settings and data folders, which a launchd job doesn't inherit", () => {
+    const cli = {
+      HOME: "/Users/t",
+      XDG_CONFIG_HOME: "/tmp/conf",
+      XDG_DATA_HOME: "/tmp/data",
+      WINVM_HOME: "/tmp/state",
+      CLAUDE_CONFIG_DIR: "/tmp/claude",
+      XDG_CACHE_HOME: "relative",
+    }
+    const env = keeperEnv(cli)
+    expect(env).toEqual({
+      HOME: "/Users/t",
+      XDG_CONFIG_HOME: "/tmp/conf",
+      XDG_DATA_HOME: "/tmp/data",
+      WINVM_HOME: "/tmp/state",
+      CLAUDE_CONFIG_DIR: "/tmp/claude",
+    })
+    expect(resolve(env.XDG_CONFIG_HOME ?? "", "winvm", "settings.json")).toBe(
+      settingsPath(cli),
+    )
+    expect(keeperEnv({ HOME: "/Users/t" })).toEqual({
+      HOME: "/Users/t",
+      XDG_CONFIG_HOME: "/Users/t/.config",
+      XDG_DATA_HOME: "/Users/t/.local/share",
+    })
+    expect(
+      keeperJob({ label: "l", program: "/k", dir: "/d", env })
+        .EnvironmentVariables,
+    ).toEqual(env)
   })
 })
 
@@ -163,7 +198,12 @@ describe("plistXml", () => {
 
   it("is a property list plutil accepts, with the same values", () => {
     if (process.platform !== "darwin") return
-    const job = keeperJob({ label: "l", program: "/k", dir: "/d" })
+    const job = keeperJob({
+      label: "l",
+      program: "/k",
+      dir: "/d",
+      env: { XDG_CONFIG_HOME: "/tmp/a&b" },
+    })
     const file = resolve(tmp, "job.plist")
     writeFileSync(file, plistXml(job))
     const json = spawnSync("plutil", ["-convert", "json", "-o", "-", file], {
@@ -442,7 +482,12 @@ describe("starting a keeper job", () => {
     rmSync(short, { recursive: true, force: true })
   })
   const testJob = (dir: string, instance = "default") =>
-    keeperJob({ label: keeperLabel(home(), instance), program: "/k", dir })
+    keeperJob({
+      label: keeperLabel(home(), instance),
+      program: "/k",
+      dir,
+      env: {},
+    })
   const ownDir = (): string => keeperDir(pathsFor("default"))
   const leased = async <T>(
     run: (lease: HeldLease) => Promise<T>,

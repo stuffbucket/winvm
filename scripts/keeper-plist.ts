@@ -1,4 +1,4 @@
-import { keeperJob, plistXml } from "@winvm/core/keeper"
+import { keeperEnv, keeperJob, plistXml } from "@winvm/core/keeper"
 
 const args = process.argv.slice(2)
 const value = (flag: string): string | undefined => {
@@ -21,4 +21,6 @@ if (
   )
   process.exit(2)
 }
-process.stdout.write(plistXml(keeperJob({ label, program, dir, exitTimeout })))
+process.stdout.write(
+  plistXml(keeperJob({ label, program, dir, env: keeperEnv(), exitTimeout })),
+)
