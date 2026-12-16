@@ -25,10 +25,12 @@ import type {
   Content,
   Deps,
   Guest,
+  Scope,
   ScreenLike,
   ToolResult,
 } from "../src/mcp"
 import {
+  authorizeAgentCall,
   clip,
   createServer,
   macPath,
@@ -48,6 +50,7 @@ const ok = (text = "OK"): Result => ({
   ms: {},
 })
 const PNG_B64 = Buffer.from("not really a png").toString("base64")
+const DEMO: Scope = { instance: "demo", only: false }
 
 class FakeScreen implements ScreenLike {
   readonly calls: {
@@ -199,6 +202,8 @@ function fakeDeps(
     screen?: FakeScreen
     agent?: FakeGuestAgent
     extras?: (a: string, i: Readonly<Record<string, unknown>>) => Result
+    screens?: Readonly<Record<string, FakeScreen>>
+    authorize?: Deps["authorize"]
   } = {},
 ): {
   deps: Deps
@@ -206,15 +211,17 @@ function fakeDeps(
   agent: FakeGuestAgent
   active: string[]
   extrasCalls: [string, Readonly<Record<string, unknown>>][]
+  authorized: [string, string, string][]
 } {
   const running = o.running ?? new Set(["demo"])
   const screen = o.screen ?? new FakeScreen()
   const ag = o.agent ?? new FakeGuestAgent()
   const active: string[] = []
   const extrasCalls: [string, Readonly<Record<string, unknown>>][] = []
+  const authorized: [string, string, string][] = []
   const guest = (name: string): Guest => ({
     name,
-    screen,
+    screen: o.screens?.[name] ?? screen,
     extras: {
       run: async (a, i) => {
         extrasCalls.push([a, i])
@@ -232,6 +239,12 @@ function fakeDeps(
           running: running.has(name),
           others: ["demo", "ui"],
         }),
+      instances: () =>
+        ["demo", "ui"].map((name) => ({ name, running: running.has(name) })),
+      authorize: (iface, instance, tool, input) => {
+        authorized.push([iface, instance, tool])
+        return (o.authorize ?? authorizeAgentCall)(iface, instance, tool, input)
+      },
       guest,
       active: async (name, work) => {
         active.push(name)
@@ -242,6 +255,7 @@ function fakeDeps(
     agent: ag,
     active,
     extrasCalls,
+    authorized,
   }
 }
 
@@ -252,7 +266,7 @@ const text = (r: ToolResult): string =>
 
 describe("the official MCP server", () => {
   const connected = async (
-    tools = new Tools(fakeDeps().deps, "demo"),
+    tools = new Tools(fakeDeps().deps, DEMO),
   ): Promise<{
     client: Client
     server: ReturnType<typeof createServer>
@@ -323,7 +337,7 @@ describe("the official MCP server", () => {
       finish = resolve
     })
     const f = fakeDeps({ agent })
-    const { client, server } = await connected(new Tools(f.deps, "demo"))
+    const { client, server } = await connected(new Tools(f.deps, DEMO))
     const progress: number[] = []
     const call = client.callTool(
       { name: "run", arguments: { command: "Get-Date" } },
@@ -346,7 +360,7 @@ describe("the official MCP server", () => {
 describe("the tools", () => {
   it("say how to start a stopped instance, and name the ones there are for a missing one", async () => {
     const f = fakeDeps()
-    const tools = new Tools(f.deps, "demo")
+    const tools = new Tools(f.deps, DEMO)
     const stopped = await tools.call("click", { x: 1, y: 2, instance: "ui" })
     expect(stopped.isError).toBe(true)
     expect(text(stopped)).toBe(
@@ -364,7 +378,7 @@ describe("the tools", () => {
 
   it("returns a screenshot as an image, with its size and scale", async () => {
     const f = fakeDeps()
-    const r = await new Tools(f.deps, "demo").call("screenshot", {})
+    const r = await new Tools(f.deps, DEMO).call("screenshot", {})
     expect(r.content[0]).toEqual({
       type: "image",
       data: PNG_B64,
@@ -378,7 +392,7 @@ describe("the tools", () => {
 
   it("maps clicks, moves, drags, scrolls, typing and keys onto the executor's actions", async () => {
     const f = fakeDeps()
-    const tools = new Tools(f.deps, "demo")
+    const tools = new Tools(f.deps, DEMO)
     expect(text(await tools.call("click", { x: 10, y: 20 }))).toBe(
       "Clicked at 10,20.",
     )
@@ -421,7 +435,7 @@ describe("the tools", () => {
   })
 
   it("turns bad input and executor errors into tool errors", async () => {
-    const tools = new Tools(fakeDeps().deps, "demo")
+    const tools = new Tools(fakeDeps().deps, DEMO)
     const noY = await tools.call("click", { x: 1 })
     expect(noY.isError).toBe(true)
     expect(text(noY)).toBe("y is required")
@@ -445,7 +459,7 @@ describe("the tools", () => {
             : 'clicked Button "OK"',
         ),
     })
-    const tools = new Tools(f.deps, "demo")
+    const tools = new Tools(f.deps, DEMO)
     expect(
       text(
         await tools.call("find_and_click", {
@@ -466,7 +480,7 @@ describe("the tools", () => {
 
   it("runs commands in the chosen shell, with the exit code, output and timeout", async () => {
     const f = fakeDeps()
-    const tools = new Tools(f.deps, "demo")
+    const tools = new Tools(f.deps, DEMO)
     const r = await tools.call("run", {
       command: "Get-Date",
       timeout_seconds: 30,
@@ -547,7 +561,7 @@ describe("the tools", () => {
 
   it("tells a missing cwd apart from a missing pwsh", async () => {
     const f = fakeDeps()
-    const tools = new Tools(f.deps, "demo")
+    const tools = new Tools(f.deps, DEMO)
     f.agent.spawnFails = (_argv, cwd) => cwd === "C:\\nope"
     for (const shell of ["powershell", "pwsh", "cmd"]) {
       const r = await tools.call("run", {
@@ -589,7 +603,7 @@ describe("the tools", () => {
     const dir = mkdtempSync(resolve(tmpdir(), "winvm-mcp-files-"))
     try {
       const f = fakeDeps()
-      const tools = new Tools(f.deps, "demo")
+      const tools = new Tools(f.deps, DEMO)
       const l = text(await tools.call("list_files", {}))
       expect(l).toContain("C:\\Users\\Administrator\\Desktop")
       expect(l).toContain("<DIR>  work")
@@ -657,10 +671,197 @@ describe("the tools", () => {
 
   it("uses the instance a call names, else its default", async () => {
     const f = fakeDeps({ running: new Set(["demo", "ui"]) })
-    const tools = new Tools(f.deps, "demo")
+    const tools = new Tools(f.deps, DEMO)
     await tools.call("click", { x: 1, y: 1, instance: "ui" })
     await tools.call("click", { x: 1, y: 1 })
     expect(f.active).toEqual(["ui", "demo"])
+  })
+})
+
+describe("the single winvm server", () => {
+  const instanceHelp = (tool: {
+    inputSchema: { properties?: Readonly<Record<string, unknown>> | undefined }
+  }): string => {
+    const prop = tool.inputSchema.properties?.instance as
+      | { description?: string }
+      | undefined
+    return prop?.description ?? ""
+  }
+  const previous = process.env.WINVM_INSTANCE
+  beforeEach(() => {
+    process.env.WINVM_INSTANCE = "demo"
+  })
+  afterEach(() => {
+    if (previous === undefined) delete process.env.WINVM_INSTANCE
+    else process.env.WINVM_INSTANCE = previous
+  })
+
+  it("needs instance on every tool but status, and never picks one itself", async () => {
+    const f = fakeDeps()
+    const tools = new Tools(f.deps)
+    for (const input of [{}, { instance: "" }]) {
+      const r = await tools.call("click", { x: 1, y: 2, ...input })
+      expect(r.isError).toBe(true)
+      expect(text(r)).toBe(
+        "Say which VM with `instance`: demo (running), ui (stopped). Call status to list them.",
+      )
+    }
+    const unknown = await tools.call("screenshot", { instance: "ghost" })
+    expect(unknown.isError).toBe(true)
+    expect(text(unknown)).toContain("Instances: demo, ui.")
+    expect(text(unknown)).toContain("status lists them")
+    expect(f.screen.calls).toEqual([])
+    expect(f.active).toEqual([])
+    await tools.call("click", { x: 1, y: 2, instance: "demo" })
+    expect(f.active).toEqual(["demo"])
+  })
+
+  it("lists every instance and whether it runs, and details one", async () => {
+    const tools = new Tools(fakeDeps().deps)
+    const all = await tools.call("status", {})
+    expect(all.isError).toBeUndefined()
+    expect(text(all)).toBe(
+      [
+        "winvm instances on this Mac:",
+        "  demo: running",
+        "  ui: stopped (start it with winvm start -i ui)",
+        "Pass one as `instance` to the other tools.",
+      ].join("\n"),
+    )
+    expect(text(await tools.call("status", { instance: "demo" }))).toContain(
+      "Instance demo is running.",
+    )
+    const none = new Tools({ ...fakeDeps().deps, instances: () => [] })
+    expect(text(await none.call("status", {}))).toContain("no winvm instances")
+  })
+
+  it("queues each instance's screen actions apart, so a slow VM doesn't hold up another", async () => {
+    let release = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    class SlowScreen extends FakeScreen {
+      override async run(
+        action: string,
+        params: Readonly<Record<string, unknown>>,
+      ): Promise<Result> {
+        await gate
+        return await super.run(action, params)
+      }
+    }
+    const slow = new SlowScreen()
+    const quick = new FakeScreen()
+    const f = fakeDeps({
+      running: new Set(["demo", "ui"]),
+      screens: { demo: slow, ui: quick },
+    })
+    const tools = new Tools(f.deps)
+    const first = tools.call("click", { x: 1, y: 1, instance: "demo" })
+    const second = tools.call("click", { x: 2, y: 2, instance: "demo" })
+    const other = await tools.call("click", { x: 3, y: 3, instance: "ui" })
+    expect(text(other)).toBe("Clicked at 3,3.")
+    expect(quick.calls).toHaveLength(1)
+    expect(slow.calls).toEqual([])
+    release()
+    expect(text(await first)).toBe("Clicked at 1,1.")
+    expect(text(await second)).toBe("Clicked at 2,2.")
+    expect(slow.calls.map((c) => c.params.coordinate)).toEqual([
+      [1, 1],
+      [2, 2],
+    ])
+  })
+
+  it("asks the authorization hook before every call that names an instance", async () => {
+    const f = fakeDeps({
+      authorize: (_iface, instance, tool) =>
+        tool === "run"
+          ? { allowed: false, reason: `run isn't allowed on ${instance}` }
+          : { allowed: true },
+    })
+    const tools = new Tools(f.deps)
+    const denied = await tools.call("run", {
+      instance: "demo",
+      command: "whoami",
+    })
+    expect(denied).toEqual({
+      content: [{ type: "text", text: "run isn't allowed on demo" }],
+      isError: true,
+    })
+    expect(f.agent.execs).toEqual([])
+    await tools.call("click", { x: 1, y: 1, instance: "demo" })
+    await tools.call("status", { instance: "demo" })
+    await tools.call("status", {})
+    expect(f.authorized).toEqual([
+      ["mcp", "demo", "run"],
+      ["mcp", "demo", "click"],
+      ["mcp", "demo", "status"],
+    ])
+    expect(authorizeAgentCall("mcp", "demo", "run", {})).toEqual({
+      allowed: true,
+    })
+  })
+
+  it("is named winvm, says how to pick a VM, and answers a call without instance with the VMs there are", async () => {
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair()
+    const server = createServer(new Tools(fakeDeps().deps), {
+      name: "winvm",
+      version: "1.2.3",
+    })
+    await server.connect(serverTransport)
+    const client = new Client({ name: "test", version: "1" })
+    await client.connect(clientTransport)
+    try {
+      expect(client.getServerVersion()?.name).toBe("winvm")
+      expect(client.getInstructions()).toContain(
+        "Every tool except status needs instance",
+      )
+      expect(client.getInstructions()).not.toContain("outdated")
+      const help = (await client.listTools()).tools.map((tool) => [
+        tool.name,
+        instanceHelp(tool).startsWith("Required"),
+      ])
+      expect(help).toContainEqual(["click", true])
+      expect(help).toContainEqual(["status", false])
+      const refused = await client.callTool({
+        name: "screenshot",
+        arguments: {},
+      })
+      expect(refused.isError).toBe(true)
+      const block = refused.content[0]
+      expect(block?.type === "text" ? block.text : "").toContain(
+        "demo (running), ui (stopped)",
+      )
+    } finally {
+      await client.close()
+      await server.close()
+    }
+  })
+
+  it("keeps an old winvm-<name> registration working, and says it is outdated", async () => {
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair()
+    const server = createServer(new Tools(fakeDeps().deps, DEMO), {
+      name: "winvm-demo",
+      version: "1.2.3",
+    })
+    await server.connect(serverTransport)
+    const client = new Client({ name: "test", version: "1" })
+    await client.connect(clientTransport)
+    try {
+      expect(client.getInstructions()).toContain(
+        "This registration (winvm-demo) is outdated",
+      )
+      const listed = (await client.listTools()).tools
+      expect(listed.map(instanceHelp)).toContain(
+        "The winvm instance (VM) to use; leave it out for demo.",
+      )
+      const shot = await client.callTool({ name: "screenshot", arguments: {} })
+      expect(shot.isError).not.toBe(true)
+    } finally {
+      await client.close()
+      await server.close()
+    }
   })
 })
 
@@ -827,6 +1028,8 @@ describe("the screen tools through the real executor", () => {
     new Tools(
       {
         check: () => null,
+        instances: () => [{ name: "t", running: true }],
+        authorize: authorizeAgentCall,
         guest: (name) => ({
           name,
           screen,
@@ -836,7 +1039,7 @@ describe("the screen tools through the real executor", () => {
         }),
         active: async (_name, work) => await work,
       },
-      "t",
+      { instance: "t", only: false },
     )
 
   it("scales a 1920x1080 screen to 1280x720 and clicks in its coordinates", async () => {
@@ -974,6 +1177,51 @@ describe("the stdio server", () => {
       if (block?.type !== "text") throw new Error("tool error returned no text")
       expect(block.text).toContain('no winvm instance named "nothere"')
       expect(transport.pid).not.toBeNull()
+    } finally {
+      await client.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("serves every instance as winvm without -i, ignoring WINVM_INSTANCE", async () => {
+    const home = mkdtempSync(resolve(tmpdir(), "winvm-mcp-home-"))
+    const cli = resolve(
+      import.meta.dir,
+      "..",
+      "..",
+      "..",
+      "apps",
+      "cli",
+      "src",
+      "winvm.ts",
+    )
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [cli, "mcp"],
+      env: {
+        ...getDefaultEnvironment(),
+        WINVM_HOME: home,
+        WINVM_INSTANCE: "nothere",
+      },
+      stderr: "pipe",
+    })
+    const client = new Client({ name: "test", version: "0" })
+    try {
+      await client.connect(transport)
+      expect(client.getServerVersion()?.name).toBe("winvm")
+      const call = await client.callTool({
+        name: "screenshot",
+        arguments: {},
+      })
+      expect(call.isError).toBe(true)
+      const block = call.content[0]
+      if (block?.type !== "text") throw new Error("tool error returned no text")
+      expect(block.text).toContain("no winvm instances yet")
+      const st = (await client.callTool({ name: "status", arguments: {} }))
+        .content[0]
+      expect(st?.type === "text" ? st.text : "").toContain(
+        "no winvm instances on this Mac",
+      )
     } finally {
       await client.close()
       rmSync(home, { recursive: true, force: true })

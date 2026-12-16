@@ -15,7 +15,6 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio"
 import * as agent from "./agent"
 import { folderOf, formatListing, getTree, putTree } from "./agentcmds"
 import type { Args } from "./args"
-import { instanceName } from "./args"
 import type { Block, Result } from "./cua"
 import { Computer, DEFAULT_BOX } from "./cua"
 import { Extras, selectorSchema } from "./cuacmds"
@@ -54,8 +53,30 @@ export interface Guest {
   agentIfUp(): Promise<AgentLike | null>
 }
 
+export interface InstanceState {
+  readonly name: string
+  readonly running: boolean
+}
+
+export type AgentInterface = "mcp"
+
+export type Authorization =
+  | { readonly allowed: true }
+  | { readonly allowed: false; readonly reason: string }
+
+export function authorizeAgentCall(
+  _iface: AgentInterface,
+  _instance: string,
+  _tool: string,
+  _input: Readonly<Record<string, unknown>>,
+): Authorization {
+  return { allowed: true }
+}
+
 export interface Deps {
   check(name: string): string | null
+  instances(): readonly InstanceState[]
+  authorize: typeof authorizeAgentCall
   guest(name: string): Guest
   active<T>(name: string, work: Promise<T>): Promise<T>
 }
@@ -73,7 +94,7 @@ export function whyNot(
       o.others.length === 0
         ? "There are no instances yet."
         : `Instances: ${o.others.join(", ")}.`
-    return `There is no winvm instance named "${name}". ${have} Pass one as \`instance\`.`
+    return `There is no winvm instance named "${name}". ${have} Pass one as \`instance\`; status lists them.`
   }
   if (!o.running)
     return `Instance ${name} isn't running; start it with winvm start -i ${name}`
@@ -96,6 +117,12 @@ export function realDeps(): Deps {
         running: qemu.isRunning(pathsFor(name)),
         others: listInstances(),
       }),
+    instances: () =>
+      listInstances().map((name) => ({
+        name,
+        running: qemu.isRunning(pathsFor(name)),
+      })),
+    authorize: authorizeAgentCall,
     guest: (name) => {
       const pid = qemuPid(name)
       const have = guests.get(name)
@@ -135,14 +162,6 @@ interface ToolDef {
   readonly annotations: ToolAnnotations
 }
 
-const instanceProp = {
-  instance: {
-    type: "string",
-    description:
-      "The winvm instance (VM) to use. Leave it out for the one this server was started for.",
-  },
-} as const
-
 const xy = {
   x: { type: "number", description: "x in the latest screenshot's pixels" },
   y: { type: "number", description: "y in the latest screenshot's pixels" },
@@ -160,7 +179,7 @@ const obj = (
   required: readonly string[] = [],
 ): JsonSchemaType => ({
   type: "object",
-  properties: { ...properties, ...instanceProp },
+  properties,
   ...(required.length > 0 ? { required } : {}),
   additionalProperties: false,
 })
@@ -425,7 +444,8 @@ export const TOOLS: readonly ToolDef[] = [
     name: "status",
     title: "Status",
     description:
-      "Whether the Windows VM is running, its screen size and the screenshot size, and its Windows version.",
+      "With no instance, the winvm instances (VMs) on this Mac and whether each is running. " +
+      "With instance, whether that VM is running, its screen size and the screenshot size, and its Windows version.",
     inputSchema: obj({}),
     annotations: { title: "Status", ...looks },
   },
@@ -604,20 +624,43 @@ export interface ToolCallContext {
   report(progress: ToolProgress): Promise<void>
 }
 
+export interface Scope {
+  readonly instance: string
+  readonly only: boolean
+}
+
+const listing = (all: readonly InstanceState[]): string =>
+  all.map((i) => `${i.name} (${i.running ? "running" : "stopped"})`).join(", ")
+
 export class Tools {
   private readonly deps: Deps
-  private readonly defaultInstance: string
-  private tail: Promise<unknown> = Promise.resolve()
+  readonly scope: Scope | undefined
+  private readonly tails = new Map<string, Promise<unknown>>()
 
-  constructor(deps: Deps, defaultInstance: string) {
+  constructor(deps: Deps, scope?: Scope) {
     this.deps = deps
-    this.defaultInstance = defaultInstance
+    this.scope = scope
   }
 
-  private async serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.tail.then(fn, fn)
-    this.tail = next.catch(() => undefined)
+  private async serial<T>(instance: string, fn: () => Promise<T>): Promise<T> {
+    const next = (this.tails.get(instance) ?? Promise.resolve()).then(fn, fn)
+    this.tails.set(
+      instance,
+      next.catch(() => undefined),
+    )
     return await next
+  }
+
+  private instanceFor(input: Input): string | undefined {
+    const named = need(input, "instance", "string", false)
+    const given = named === "" ? undefined : named
+    if (this.scope === undefined) return given
+    if (given === undefined) return this.scope.instance
+    if (this.scope.only && given !== this.scope.instance)
+      throw new ToolInputError(
+        `This server only operates the winvm instance "${this.scope.instance}", not "${given}". Leave instance out, or connect to the winvm MCP server for other VMs.`,
+      )
+    return given
   }
 
   async call(
@@ -626,12 +669,22 @@ export class Tools {
     context?: ToolCallContext,
   ): Promise<ToolResult> {
     try {
-      const inst = need(input, "instance", "string", false)
-      const instance =
-        inst === undefined || inst === "" ? this.defaultInstance : inst
+      const instance = this.instanceFor(input)
+      if (instance === undefined) {
+        if (name === "status") return this.listAll()
+        const all = this.deps.instances()
+        throw new ToolInputError(
+          all.length === 0
+            ? "Say which VM with `instance`, but there are no winvm instances yet; the user can create one in the winvm app."
+            : `Say which VM with \`instance\`: ${listing(all)}. Call status to list them.`,
+        )
+      }
       const why = this.deps.check(instance)
-      if (name === "status") return await this.status(instance, why)
+      if (name === "status" && why !== null) return textResult(why)
       if (why !== null) return textResult(why, true)
+      const allowed = this.deps.authorize("mcp", instance, name, input)
+      if (!allowed.allowed) return textResult(allowed.reason, true)
+      if (name === "status") return await this.status(instance)
       const g = this.deps.guest(instance)
       return await this.deps.active(
         instance,
@@ -643,6 +696,24 @@ export class Tools {
         true,
       )
     }
+  }
+
+  private listAll(): ToolResult {
+    const all = this.deps.instances()
+    if (all.length === 0)
+      return textResult(
+        "There are no winvm instances on this Mac yet; the user can create one in the winvm app.",
+      )
+    return textResult(
+      [
+        "winvm instances on this Mac:",
+        ...all.map(
+          (i) =>
+            `  ${i.name}: ${i.running ? "running" : `stopped (start it with winvm start -i ${i.name})`}`,
+        ),
+        "Pass one as `instance` to the other tools.",
+      ].join("\n"),
+    )
   }
 
   private async dispatch(
@@ -657,6 +728,7 @@ export class Tools {
       done: string,
     ): Promise<ToolResult> => {
       const r = await this.serial(
+        g.name,
         async () => await g.screen.run(action, params),
       )
       return r.isError ? fromResult(r) : textResult(done)
@@ -679,7 +751,7 @@ export class Tools {
           }
     switch (name) {
       case "screenshot":
-        return await this.serial(async () => {
+        return await this.serial(g.name, async () => {
           const r = await g.screen.run("screenshot", {})
           if (r.isError) return fromResult(r)
           const d = await g.screen.display()
@@ -785,7 +857,10 @@ export class Tools {
           if (v !== undefined && v !== "") sel[k] = v
         }
         return fromResult(
-          await this.serial(async () => await g.extras.run("ui_click", sel)),
+          await this.serial(
+            g.name,
+            async () => await g.extras.run("ui_click", sel),
+          ),
         )
       }
       case "find_text": {
@@ -793,6 +868,7 @@ export class Tools {
         const wait = need(input, "wait", "number", false)
         return fromResult(
           await this.serial(
+            g.name,
             async () =>
               await g.extras.run("ocr_find", {
                 text,
@@ -963,15 +1039,14 @@ export class Tools {
     return textResult(parts.join("\n\n"), r.timedOut)
   }
 
-  private async status(
-    instance: string,
-    why: string | null,
-  ): Promise<ToolResult> {
-    if (why !== null) return textResult(why)
+  private async status(instance: string): Promise<ToolResult> {
     const g = this.deps.guest(instance)
     const lines = [`Instance ${instance} is running.`]
     try {
-      const d = await this.serial(async () => await g.screen.display())
+      const d = await this.serial(
+        instance,
+        async () => await g.screen.display(),
+      )
       lines.push(
         `Screen ${n(d.native.width)}x${n(d.native.height)}; screenshots ${n(d.size.width)}x${n(d.size.height)}` +
           (d.scale < 1 ? ` (scale ${d.scale.toFixed(4)}).` : " (full size)."),
@@ -1006,11 +1081,46 @@ async function windowsVersion(c: AgentLike): Promise<string | null> {
   }
 }
 
-const INSTRUCTIONS =
-  "These tools operate a Windows 11 virtual machine running on this Mac. " +
+const HOW_TO =
   "Take a screenshot first; give coordinates in the latest screenshot's pixels, and take another screenshot after acting to check what happened. " +
   "Prefer run for anything a command can do (files, settings, installs, scripts), find_and_click for named controls, and find_text to locate visible text. " +
   "If a tool says the instance isn't running, tell the user how to start it."
+
+export function instructionsFor(scope: Scope | undefined): string {
+  if (scope === undefined)
+    return (
+      "These tools operate Windows 11 virtual machines (winvm instances) running on this Mac. " +
+      "Every tool except status needs instance, the name of the VM to use; call status with no arguments to list the VMs and see which are running. " +
+      "Don't guess a VM: if the user hasn't said which one and there is more than one, ask. " +
+      HOW_TO
+    )
+  if (scope.only)
+    return `These tools operate the Windows 11 virtual machine "${scope.instance}" (a winvm instance) running on this Mac, and no other. ${HOW_TO}`
+  return (
+    `These tools operate the Windows 11 virtual machine "${scope.instance}" (a winvm instance) running on this Mac; leave instance out to use it. ` +
+    `This registration (winvm-${scope.instance}) is outdated: winvm now has one MCP server, winvm, for every VM. ` +
+    "Tell the user once to open the winvm app, or run winvm mcp install claude-code (or claude-desktop), to replace it. " +
+    HOW_TO
+  )
+}
+
+const instanceHelp = (tool: string, scope: Scope | undefined): string =>
+  scope !== undefined
+    ? `The winvm instance (VM) to use; leave it out for ${scope.instance}.`
+    : tool === "status"
+      ? "The winvm instance (VM) to describe; leave it out to list them all."
+      : "Required: the winvm instance (VM) to use. Call status to list them."
+
+const schemaFor = (
+  tool: ToolDef,
+  scope: Scope | undefined,
+): JsonSchemaType => ({
+  ...tool.inputSchema,
+  properties: {
+    ...tool.inputSchema.properties,
+    instance: { type: "string", description: instanceHelp(tool.name, scope) },
+  },
+})
 
 export interface ServerInfo {
   readonly name: string
@@ -1034,7 +1144,7 @@ const contextFor = (context: ServerContext): ToolCallContext => {
 export function createServer(tools: Tools, info: ServerInfo): McpServer {
   const server = new McpServer(
     { name: info.name, title: "winvm", version: info.version },
-    { instructions: INSTRUCTIONS },
+    { instructions: instructionsFor(tools.scope) },
   )
   for (const tool of TOOLS) {
     server.registerTool(
@@ -1042,7 +1152,7 @@ export function createServer(tools: Tools, info: ServerInfo): McpServer {
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: fromJsonSchema<Input>(tool.inputSchema),
+        inputSchema: fromJsonSchema<Input>(schemaFor(tool, tools.scope)),
         annotations: tool.annotations,
       },
       async (input, context) =>
@@ -1062,10 +1172,13 @@ export async function serve(
   console.log = toStderr
   console.info = toStderr
   console.debug = toStderr
-  const instance = instanceName(args)
-  const tools = new Tools(deps, instance)
+  const instance = args.flags.get("instance")
+  const tools = new Tools(
+    deps,
+    instance === undefined ? undefined : { instance, only: false },
+  )
   const info: ServerInfo = {
-    name: `winvm-${instance}`,
+    name: instance === undefined ? "winvm" : `winvm-${instance}`,
     version: releaseVersion(),
   }
   const handle = serveStdio(() => createServer(tools, info), {
@@ -1073,7 +1186,11 @@ export async function serve(
       console.error(`winvm mcp: ${error.message}`)
     },
   })
-  console.error(`winvm mcp: serving instance "${instance}" on stdio`)
+  console.error(
+    instance === undefined
+      ? "winvm mcp: serving every instance on stdio"
+      : `winvm mcp: serving instance "${instance}" on stdio (an outdated registration; winvm mcp install replaces it)`,
+  )
   if (!process.stdin.readableEnded)
     await new Promise<void>((resolve) => {
       process.stdin.once("end", resolve)

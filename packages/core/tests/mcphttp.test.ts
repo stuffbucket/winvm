@@ -11,6 +11,7 @@ import {
 import type { DirListing, ExecOptions, ExecResponse } from "../src/agent"
 import type { Result } from "../src/cua"
 import type { AgentLike, Deps, Guest, ScreenLike } from "../src/mcp"
+import { authorizeAgentCall } from "../src/mcp"
 import { claimHttpMcp, MCP_PATH, parsePort, startHttpMcp } from "../src/mcphttp"
 
 class FakeAgent implements AgentLike {
@@ -117,6 +118,11 @@ const deps = (agent: FakeAgent): Deps => {
   }
   return {
     check: () => null,
+    instances: () => [
+      { name: "demo", running: true },
+      { name: "other", running: true },
+    ],
+    authorize: authorizeAgentCall,
     guest: () => guest,
     active: async (_name, work) => await work,
   }
@@ -210,6 +216,42 @@ describe("the Streamable HTTP MCP server", () => {
       expect(block.text).toContain("Instance demo is running")
       await client.close()
     } finally {
+      await handle.close()
+    }
+  })
+
+  it("operates only the instance it was started for", async () => {
+    const handle = startHttpMcp({
+      instance: "demo",
+      port: 0,
+      token: "scope-token",
+      deps: deps(new FakeAgent()),
+    })
+    const client = await connect(handle.info.url, handle.info.token)
+    try {
+      expect(client.getServerVersion()?.name).toBe("winvm-demo")
+      expect(client.getInstructions()).toContain("and no other")
+      for (const [name, args] of [
+        ["click", { x: 1, y: 1 }],
+        ["status", {}],
+      ] as const) {
+        const refused = await client.callTool({
+          name,
+          arguments: { ...args, instance: "other" },
+        })
+        expect(refused.isError).toBe(true)
+        const block = refused.content[0]
+        expect(block?.type === "text" ? block.text : "").toContain(
+          'only operates the winvm instance "demo", not "other"',
+        )
+      }
+      const own = await client.callTool({
+        name: "click",
+        arguments: { x: 1, y: 1, instance: "demo" },
+      })
+      expect(own.isError).not.toBe(true)
+    } finally {
+      await client.close()
       await handle.close()
     }
   })
