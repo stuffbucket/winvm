@@ -135,8 +135,8 @@ const TREE_ENTRIES = 100_000
 
 type TreeWriter = Pick<agent.AgentClient, "putFile" | "mkdir" | "list">
 
-async function guestFolder(
-  c: TreeWriter,
+export async function guestFolder(
+  c: Pick<agent.AgentClient, "mkdir" | "list">,
   path: string,
   depth = 0,
 ): Promise<void> {
@@ -169,6 +169,23 @@ function hasControlCharacter(name: string): boolean {
 const WINDOWS_DEVICE_NAME =
   /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i
 
+export function windowsNameProblem(
+  dir: string,
+  children: readonly string[],
+): string | null {
+  const badName = children.find(
+    (n) =>
+      WINDOWS_BAD_NAME.test(n) ||
+      WINDOWS_DEVICE_NAME.test(n) ||
+      hasControlCharacter(n),
+  )
+  if (badName !== undefined)
+    return `not a name Windows takes: ${join(dir, badName)}`
+  if (new Set(children.map((n) => n.toLowerCase())).size !== children.length)
+    return `names differ only by case: ${dir}`
+  return null
+}
+
 export interface TreeCopyOptions {
   readonly signal?: AbortSignal
   onFile?(files: number, bytes: number, path: string): void | Promise<void>
@@ -198,23 +215,13 @@ export async function putTree(
       throw new Error(`cannot copy a symbolic link or junction: ${src}`)
     if (st.isDirectory()) {
       const children = readdirSync(src)
-      const badName = children.find(
-        (n) =>
-          WINDOWS_BAD_NAME.test(n) ||
-          WINDOWS_DEVICE_NAME.test(n) ||
-          hasControlCharacter(n),
-      )
-      if (badName !== undefined)
-        throw new Error(`not a name Windows takes: ${join(src, badName)}`)
+      const problem = windowsNameProblem(src, children)
+      if (problem !== null) throw new Error(problem)
       entries += children.length
       if (entries > TREE_ENTRIES)
         throw new Error(
           `folder tree holds more than ${String(TREE_ENTRIES)} entries`,
         )
-      if (
-        new Set(children.map((n) => n.toLowerCase())).size !== children.length
-      )
-        throw new Error(`names differ only by case: ${src}`)
       await guestFolder(c, dest)
       for (const name of children)
         await copy(join(src, name), win32.join(dest, name), depth + 1)
@@ -282,21 +289,25 @@ const FOLDER_LIMIT = 100_000
 
 const UNSAFE_LISTED_NAME = /[/\\]/
 
-export async function getTree(
-  c: Pick<agent.AgentClient, "list" | "getFile">,
+export interface GuestEntry {
+  readonly guest: string
+  readonly relative: readonly string[]
+  readonly dir: boolean
+}
+
+export async function guestTree(
+  c: Pick<agent.AgentClient, "list">,
   l: agent.DirListing,
-  to: string,
-  options: TreeCopyOptions = {},
-): Promise<{ files: number; bytes: number }> {
-  let files = 0
-  let bytes = 0
+  signal?: AbortSignal,
+): Promise<readonly GuestEntry[]> {
+  const out: GuestEntry[] = [{ guest: l.path, relative: [], dir: true }]
   let entries = 0
-  const copy = async (
+  const walk = async (
     listing: agent.DirListing,
-    dest: string,
+    relative: readonly string[],
     depth: number,
   ): Promise<void> => {
-    options.signal?.throwIfAborted()
+    signal?.throwIfAborted()
     if (depth > TREE_DEPTH)
       throw new Error(
         `folder tree is deeper than ${String(TREE_DEPTH)}: ${listing.path}`,
@@ -324,30 +335,47 @@ export async function getTree(
           `cannot copy a symbolic link or junction: ${win32.join(listing.path, e.name)}`,
         )
     }
-    try {
-      if (lstatSync(dest).isSymbolicLink())
-        throw new Error(`cannot copy into a symbolic link: ${dest}`)
-    } catch (error) {
-      if ((error as { code?: string }).code !== "ENOENT") throw error
-    }
-    mkdirSync(dest, { recursive: true })
     for (const e of listing.entries) {
-      options.signal?.throwIfAborted()
-      const from = win32.join(listing.path, e.name)
-      if (e.dir) {
-        await copy(
-          await c.list(from, { hidden: true, limit: FOLDER_LIMIT }),
-          join(dest, e.name),
+      const guest = win32.join(listing.path, e.name)
+      const rel = [...relative, e.name]
+      out.push({ guest, relative: rel, dir: e.dir })
+      if (e.dir)
+        await walk(
+          await c.list(guest, { hidden: true, limit: FOLDER_LIMIT }),
+          rel,
           depth + 1,
         )
-      } else {
-        bytes += await c.getFile(from, join(dest, e.name))
-        files += 1
-        await options.onFile?.(files, bytes, from)
-      }
     }
   }
-  await copy(l, to, 0)
+  await walk(l, [], 0)
+  return out
+}
+
+export async function getTree(
+  c: Pick<agent.AgentClient, "list" | "getFile">,
+  l: agent.DirListing,
+  to: string,
+  options: TreeCopyOptions = {},
+): Promise<{ files: number; bytes: number }> {
+  let files = 0
+  let bytes = 0
+  for (const e of await guestTree(c, l, options.signal)) {
+    options.signal?.throwIfAborted()
+    const dest = join(to, ...e.relative)
+    if (e.dir) {
+      try {
+        if (lstatSync(dest).isSymbolicLink())
+          throw new Error(`cannot copy into a symbolic link: ${dest}`)
+      } catch (error) {
+        if ((error as { code?: string }).code !== "ENOENT") throw error
+      }
+      mkdirSync(dest, { recursive: true })
+    } else {
+      bytes += await c.getFile(e.guest, dest)
+      files += 1
+      await options.onFile?.(files, bytes, e.guest)
+    }
+  }
   return { files, bytes }
 }
 

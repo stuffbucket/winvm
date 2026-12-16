@@ -8,7 +8,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
-
+import { CUA_EXTRAS, MCP_TOOLS, type McpTool } from "../src/agentnames"
 import {
   agentsCmd,
   authorize,
@@ -17,13 +17,12 @@ import {
   LEVELS,
   type Level,
   loadPolicy,
-  type McpTool,
   macAccess,
   REQUIRES,
 } from "../src/agentpolicy"
 import { parseArgs } from "../src/args"
 import { ACTIONS } from "../src/cua"
-import { EXTRA_NAMES } from "../src/cuacmds"
+import { EXTRA_TOOLS } from "../src/cuacmds"
 import { TOOLS } from "../src/mcp"
 import { settingsCmd, settingsPath } from "../src/settings"
 
@@ -139,8 +138,12 @@ describe("REQUIRES", () => {
     expect(Object.keys(REQUIRES.mcp).sort()).toEqual(
       TOOLS.map((t) => t.name).sort(),
     )
+    expect([...MCP_TOOLS].sort()).toEqual(TOOLS.map((t) => t.name).sort())
+    expect(EXTRA_TOOLS.map((t) => t.name).sort()).toEqual(
+      [...CUA_EXTRAS].sort(),
+    )
     expect(Object.keys(REQUIRES.cua).sort()).toEqual(
-      [...ACTIONS, ...EXTRA_NAMES, "info"].sort(),
+      [...ACTIONS, ...CUA_EXTRAS, "info"].sort(),
     )
   })
 
@@ -188,6 +191,7 @@ describe("Mac folders", () => {
       root: `${HOME}/winvm-transfer/test`,
       relative: "a/b.txt",
       op: "write",
+      from: "built-in",
       protectedByMacOS: false,
     })
     for (const other of [

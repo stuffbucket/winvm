@@ -35,6 +35,8 @@ import { resolve } from "node:path"
 
 import type Anthropic from "@anthropic-ai/sdk"
 
+import { CUA_EXTRAS, type CuaExtra, isCuaExtra } from "./agentnames"
+import { admit, authorize } from "./agentpolicy"
 import type { Args } from "./args"
 import { instanceName } from "./args"
 import type { Block, Result, Size } from "./cua"
@@ -45,6 +47,8 @@ import { pathsFor, readMeta } from "./paths"
 import * as qemu from "./qemu"
 import type { Element, Selector, Ui } from "./ui"
 import { forInstance } from "./ui"
+
+type Env = Readonly<Record<string, string | undefined>>
 
 const errMsg = (e: unknown): string =>
   e instanceof Error ? e.message : String(e)
@@ -149,9 +153,11 @@ export const EXTRA_TOOLS = [
       additionalProperties: false,
     },
   },
-] as const
-
-export const EXTRA_NAMES: readonly string[] = EXTRA_TOOLS.map((t) => t.name)
+] as const satisfies readonly {
+  readonly name: CuaExtra
+  readonly description: string
+  readonly input_schema: Readonly<Record<string, unknown>>
+}[]
 
 export function selectorFrom(
   input: Readonly<Record<string, unknown>>,
@@ -303,7 +309,7 @@ export class Extras {
       }
       default:
         return text(
-          `unknown extra action "${action}" (have ${EXTRA_NAMES.join(", ")})`,
+          `unknown extra action "${action}" (have ${CUA_EXTRAS.join(", ")})`,
           true,
         )
     }
@@ -340,6 +346,99 @@ const wire = (r: Result): Record<string, unknown> => ({
   ms: r.ms,
 })
 
+export interface Served {
+  readonly instance: string
+  readonly computer: Pick<Computer, "run" | "display">
+  readonly extras: Pick<Extras, "run">
+  readonly token: string
+  readonly env?: Env
+}
+
+export function cuaHandler(o: Served): (req: Request) => Promise<Response> {
+  const one = serializer()
+  const refusal = (action: string): string | null => {
+    const d = authorize("cua", o.instance, action, o.env)
+    return d.allowed ? null : d.reason
+  }
+  return async (req) => {
+    if (!authorized(req.headers.get("authorization"), o.token))
+      return json({ error: "unauthorized" }, 401)
+    const path = new URL(req.url).pathname
+    try {
+      if (
+        req.method === "GET" &&
+        (path === "/v1/info" || path === "/v1/extra")
+      ) {
+        const no = refusal("info")
+        if (no !== null) return json({ error: no }, 403)
+        if (path === "/v1/extra") return json({ tools: EXTRA_TOOLS })
+        const d = await one(async () => await o.computer.display())
+        return json({
+          instance: o.instance,
+          native: d.native,
+          scale: d.scale,
+          size: d.size,
+          actions: ACTIONS,
+          tool: { type: "computer_toolset_20260801" },
+          legacy_tool: {
+            type: "computer_20251124",
+            name: "computer",
+            display_width_px: d.size.width,
+            display_height_px: d.size.height,
+          },
+        })
+      }
+      if (
+        req.method === "POST" &&
+        (path === "/v1/computer" || path === "/v1/extra")
+      ) {
+        const body = await req.json().catch(() => null)
+        if (body === null || typeof body !== "object" || Array.isArray(body))
+          return json({ error: "body must be a JSON object" }, 400)
+        const { action, ...rest } = body as Record<string, unknown>
+        const name = typeof action === "string" ? action : ""
+        const no = refusal(name)
+        if (no !== null)
+          return json({ error: no, ...wire(text(no, true)) }, 403)
+        const result =
+          path === "/v1/computer"
+            ? await one(async () => await o.computer.run(name, rest))
+            : await one(async () => await o.extras.run(name, rest))
+        return json(wire(result))
+      }
+      return json({ error: "not found" }, 404)
+    } catch (error) {
+      return json({ error: errMsg(error) }, 500)
+    }
+  }
+}
+
+export async function callTool(
+  o: {
+    readonly instance: string
+    readonly computer: Pick<Computer, "run">
+    readonly extras: Pick<Extras, "run">
+    readonly useExtras: boolean
+    readonly env?: Env
+  },
+  call: { readonly name: string; readonly computer: boolean },
+  input: Readonly<Record<string, unknown>>,
+): Promise<Result> {
+  if (!call.computer && !(o.useExtras && isCuaExtra(call.name)))
+    return text(`unknown tool "${call.name}"`, true)
+  const d = authorize("cua", o.instance, call.name, o.env)
+  if (!d.allowed) return text(d.reason, true)
+  return call.computer
+    ? await o.computer.run(call.name, input)
+    : await o.extras.run(call.name, input)
+}
+
+function admitted(instance: string, what: string): boolean {
+  const d = admit("cua", instance, what)
+  if (!d.allowed) console.error(`::error::${d.reason}`)
+  return d.allowed
+}
+
 export function listen(
   port: number,
   fetch: (req: Request) => Promise<Response>,
@@ -363,61 +462,16 @@ export async function serve(args: Args): Promise<number> {
   }
   const r = running(args)
   if (r === null) return 1
+  if (!admitted(r.name, "winvm cua serve")) return 1
 
   const computer = new Computer(r.p, box)
   const extras = new Extras(r.name, computer)
-  const one = serializer()
   const token = randomBytes(24).toString("base64url")
 
-  const server = listen(port, async (req): Promise<Response> => {
-    if (!authorized(req.headers.get("authorization"), token))
-      return json({ error: "unauthorized" }, 401)
-    const path = new URL(req.url).pathname
-    try {
-      if (req.method === "GET" && path === "/v1/info") {
-        const d = await one(async () => await computer.display())
-        return json({
-          instance: r.name,
-          native: d.native,
-          scale: d.scale,
-          size: d.size,
-          actions: ACTIONS,
-          tool: { type: "computer_toolset_20260801" },
-          legacy_tool: {
-            type: "computer_20251124",
-            name: "computer",
-            display_width_px: d.size.width,
-            display_height_px: d.size.height,
-          },
-        })
-      }
-      if (req.method === "GET" && path === "/v1/extra")
-        return json({ tools: EXTRA_TOOLS })
-      if (
-        req.method === "POST" &&
-        (path === "/v1/computer" || path === "/v1/extra")
-      ) {
-        const body = await req.json().catch(() => null)
-        if (body === null || typeof body !== "object" || Array.isArray(body))
-          return json({ error: "body must be a JSON object" }, 400)
-        const b = body as Record<string, unknown>
-        const result =
-          path === "/v1/computer"
-            ? await one(async () => await computer.run(b))
-            : await one(async () => {
-                const { action, ...rest } = b
-                return await extras.run(
-                  typeof action === "string" ? action : "",
-                  rest,
-                )
-              })
-        return json(wire(result))
-      }
-      return json({ error: "not found" }, 404)
-    } catch (error) {
-      return json({ error: errMsg(error) }, 500)
-    }
-  })
+  const server = listen(
+    port,
+    cuaHandler({ instance: r.name, computer, extras, token }),
+  )
 
   const statePath = resolve(r.p.dir, "cua.json")
   const url = `http://127.0.0.1:${String(server.port)}`
@@ -495,6 +549,7 @@ export async function run(args: Args): Promise<number> {
   }
   const r = running(args)
   if (r === null) return 1
+  if (!admitted(r.name, "winvm cua run")) return 1
 
   const model = args.flags.get("model") ?? DEFAULT_MODEL
   const useExtras = args.flags.has("extras")
@@ -601,11 +656,11 @@ export async function run(args: Args): Promise<number> {
           results.push({ ...base, is_error: true, content: NOT_RUN })
           continue
         }
-        const res: Result = isComputer
-          ? await computer.run(call.name, input)
-          : EXTRA_NAMES.includes(call.name) && useExtras
-            ? await extras.run(call.name, input)
-            : text(`unknown tool "${call.name}"`, true)
+        const res = await callTool(
+          { instance: r.name, computer, extras, useExtras },
+          { name: call.name, computer: isComputer },
+          input,
+        )
         record(call.name, res.ms.total ?? 0)
         if (res.ms.capture !== undefined)
           record("screenshot:capture", res.ms.capture)

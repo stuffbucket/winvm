@@ -71,6 +71,13 @@ removed; another server whose name happens to start with `winvm-` is left
 alone. If a step fails, winvm stays registered and running `install` or
 `migrate` again finishes the job. `status` lists any old entries still there.
 
+`migrate` only changes anything when it is the CLI inside an installed
+release of the app (its bundle has a release version, not the `0.0.0` of a
+local build). From a development build, the standalone CLI or a source
+checkout it prints why it skipped and leaves Claude's settings alone, so
+trying a dev build doesn't point Claude at it; `install` still does that on
+purpose.
+
 Claude Code's "always allow" choices belong to a server name, so approvals
 given to `mcp__winvm-<instance>__*` don't carry over to `mcp__winvm__*`:
 Claude Code asks again the first time each tool runs.
@@ -178,9 +185,52 @@ Screen tools use the same executor and coordinates as `cua` below. `run`,
 first use if the guest has none (that first call takes a few seconds more).
 Each `run` starts a new PowerShell, which takes about 3 seconds.
 
-The copies read and write any path your user can on the Mac, and `run` can
-do anything in Windows. Claude Code and Claude Desktop ask before each tool
-call unless you allow it.
+What a tool may do depends on the VM's MCP level, below; `status` without
+`instance` shows each VM's level and, at `full`, its Mac folders. Claude Code
+and Claude Desktop still ask before each tool call unless you allow it.
+
+## What AI agents may do
+
+Every VM has a level for each way in: one for the MCP server and one for
+`winvm cua`. Every VM starts at `off`, including VMs that were connected to
+Claude before this version.
+
+| level | MCP tools | cua actions |
+|---|---|---|
+| `off` | none | none; `cua serve` and `cua run` won't start |
+| `observe` | `screenshot`, `find_text`, `list_files`, `status` | `screenshot`, `zoom`, `cursor_position`, `wait`, `ui_find`, `ocr_find`, `GET /v1/info` |
+| `interact` | adds the mouse and keyboard tools and `find_and_click` | adds the mouse, keyboard and `ui_click` |
+| `full` | adds `run`, `copy_to_windows` and `copy_from_windows` | same as `interact` |
+
+`interact` can already run commands by typing them into Windows. The levels
+say what you want done in the guest; the Mac is protected by the folder
+rules.
+
+Levels are set in winvm → **Settings** → **AI agents**, for every VM or for
+one VM; a VM's own level wins over the one for every VM. `winvm agents` shows
+them and can only narrow them. winvm reads the settings on every call, so a
+change applies to the next one. If the settings file can't be read, every VM
+is off.
+
+The copy tools can only use the VM's transfer folder,
+`~/winvm-transfer/<instance>`, which winvm makes the first time a copy needs
+it, plus folders you allow. winvm's own state and settings, Claude's
+settings, `~/.config`, `~/.local`, `~/.cache`, `~/.ssh`, `~/Library`, hidden
+files and system folders are always refused. Desktop, Documents, Downloads
+and iCloud Drive can only be allowed for every VM, not for one. A folder copy
+is checked entry by entry before the first byte moves: if any file is refused,
+or is a symbolic link or has other hard links, nothing is copied.
+
+A refused call is a tool error that says what was refused, on which VM, and
+the level it has, for example:
+
+```text
+AI agent access is off for the VM "demo" (MCP), so the screenshot tool was refused. Only the user can change this, in winvm → Settings → AI agents. Don't try to work around it with another tool, the winvm CLI or the settings file; tell the user what you need instead.
+```
+
+```text
+the run tool was refused on the VM "demo": it needs full access, and AI agents have observe access there (MCP). Only the user can change this, …
+```
 
 ## Computer use (`winvm cua`)
 
@@ -212,6 +262,10 @@ Where requests go:
 - Otherwise: `--base-url`, or Maximal on the host at `http://localhost:4141`.
 
 At the end, `cua run` prints the median latencies and the total tokens used.
+
+`cua run` won't start while the VM's cua level is `off`, and checks every
+action the model asks for against it; a refused action goes back to the model
+as an error result.
 
 ## Your own loop: `winvm cua serve`
 
@@ -271,6 +325,12 @@ come back with HTTP 200 and `is_error: true`; check that field as well as the
 HTTP status. Malformed or non-object JSON returns HTTP 400, missing or invalid
 authorization returns 401, unknown routes return 404, and uncaught execution
 errors return 500.
+
+`cua serve` won't start while the VM's cua level is `off`. Each request is
+checked against the level at the time it arrives (both `GET` routes need
+`observe`). A refused request returns HTTP 403 with `error` set to the
+reason; a refused `POST` also carries `content` and `is_error: true`, so a
+loop that passes `content` on shows the model why.
 
 `/v1/info` returns the tool entry for the computer toolset
 (`computer_toolset_20260801`) as `tool`, and an entry for the earlier

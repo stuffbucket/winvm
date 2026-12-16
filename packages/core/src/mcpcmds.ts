@@ -582,8 +582,54 @@ export function migrateAll(
   })
 }
 
+const DEVELOPMENT = "0.0.0"
+
+const readText = (file: string): string | null => {
+  try {
+    return readFileSync(file, "utf8")
+  } catch {
+    return null
+  }
+}
+
+export function bundleVersion(
+  command: string,
+  read: (file: string) => string | null = readText,
+): string | null {
+  const app = /^(.*\.app)\/Contents\/MacOS\/[^/]+$/.exec(command)?.[1]
+  if (app === undefined) return null
+  const plist = read(join(app, "Contents", "Info.plist"))
+  return plist === null
+    ? null
+    : (/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]*)<\/string>/.exec(
+        plist,
+      )?.[1] ?? null)
+}
+
+export function migrationSkipped(
+  l: Launch,
+  version: string | null,
+): string | null {
+  const instead =
+    "Claude's settings were left alone; to point Claude at this winvm anyway, run winvm mcp install claude-code (or claude-desktop)."
+  if (l.from !== "app")
+    return `Skipped: winvm mcp migrate only runs from an installed release of the winvm app, and this is ${FROM_NOTE[l.from]} (${l.command}). ${instead}`
+  if (version === null || version === "" || version === DEVELOPMENT)
+    return `Skipped: ${l.command} is a development build (version ${version ?? "unknown"}), not an installed release. ${instead}`
+  return null
+}
+
 function migrate(args: Args): number {
   const l = launch()
+  const skipped = migrationSkipped(l, bundleVersion(l.command))
+  if (skipped !== null) {
+    if (args.flags.has("json"))
+      console.log(
+        JSON.stringify({ ok: true, server: SERVER, skipped, clients: [] }),
+      )
+    else console.log(skipped)
+    return 0
+  }
   const results = migrateAll(
     (id) =>
       legacyIn(id === "claude-code" ? codeConfigPath() : desktopConfigPath()),
