@@ -81,10 +81,23 @@ class Wire {
   private buffer: Buffer = Buffer.alloc(0)
   private readonly socket: Socket
   private readonly chunks: AsyncIterator<Buffer>
+  private readonly ended: Promise<never>
 
   constructor(socket: Socket) {
     this.socket = socket
     this.chunks = socket[Symbol.asyncIterator]() as AsyncIterator<Buffer>
+    this.ended = new Promise<never>((_, fail) => {
+      socket.once("error", fail)
+      socket.once("close", () => {
+        fail(
+          new FileBrokerError(
+            "broken",
+            "the file broker closed the connection mid-copy",
+          ),
+        )
+      })
+    })
+    this.ended.catch(() => undefined)
   }
 
   private async more(): Promise<boolean> {
@@ -134,7 +147,8 @@ class Wire {
   }
 
   async send(bytes: Uint8Array | string): Promise<void> {
-    if (!this.socket.write(bytes)) await once(this.socket, "drain")
+    if (!this.socket.write(bytes))
+      await Promise.race([once(this.socket, "drain"), this.ended])
   }
 
   close(): void {

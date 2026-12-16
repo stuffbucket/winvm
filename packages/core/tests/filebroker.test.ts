@@ -2,6 +2,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -235,6 +236,74 @@ describe.skipIf(!brokerUsable)("a file broker started by launchd", () => {
       b.stop()
     }
   })
+})
+
+describe.skipIf(!brokerUsable)("a file broker that dies mid-copy", () => {
+  let own = ""
+  let b: Broker | null = null
+  const there = (path: string): Target => ({
+    socket: b?.socket ?? "",
+    root: "transfer",
+    path,
+  })
+
+  beforeEach(async () => {
+    own = realpathSync(mkdtempSync("/tmp/wfb-"))
+    b = await startBroker({ home: resolve(own, "home"), instance: "vm1" })
+  })
+
+  afterEach(() => {
+    b?.stop()
+    if (own.startsWith("/private/tmp/wfb-"))
+      rmSync(own, { recursive: true, force: true })
+  })
+
+  async function failsWithin(
+    ms: number,
+    work: Promise<unknown>,
+  ): Promise<number> {
+    const started = Date.now()
+    const outcome = await Promise.race([
+      work.then(
+        () => "finished",
+        () => "failed",
+      ),
+      Bun.sleep(ms).then(() => "hung"),
+    ])
+    expect(outcome).toBe("failed")
+    return Date.now() - started
+  }
+
+  it("fails a copy to the Mac instead of waiting for it to drain", async () => {
+    const size = 1024 * 1024 * 1024
+    async function* killing(): AsyncGenerator<Uint8Array> {
+      let sent = 0
+      for (const part of chunked(size, 1 << 20, 1)) {
+        sent += part.length
+        if (sent === 4 << 20) b?.stop()
+        await Bun.sleep(20)
+        yield part
+      }
+    }
+    expect(
+      await failsWithin(5000, writeFile(there("dying.bin"), killing(), size)),
+    ).toBeLessThan(5000)
+  }, 20_000)
+
+  it("fails a copy from the Mac when the broker stops sending", async () => {
+    const size = 16 * 1024 * 1024
+    await writeFile(there("whole.bin"), chunked(size, 1 << 20, 2), size)
+    const got = await readFile(there("whole.bin"))
+    const drain = async (): Promise<void> => {
+      let first = true
+      for await (const _ of got.body) {
+        if (first) b?.stop()
+        first = false
+        await Bun.sleep(5)
+      }
+    }
+    expect(await failsWithin(5000, drain())).toBeLessThan(5000)
+  }, 20_000)
 })
 
 it("says when a VM's keeper has no file broker", async () => {
