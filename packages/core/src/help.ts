@@ -676,9 +676,10 @@ const GROUPS: readonly Group[] = [
         name: "config",
         summary: "an instance's settings, such as CPUs and memory",
         usage: [
-          "config [-i name] [key=value ...]",
+          "config [-i name] [key=value ...] [--json]",
           "config [-i name] cpus=N memory=8G",
         ],
+        options: [["--json", "the instance's settings as one JSON object"]],
         notes: [
           "Keys cover autosave, stow, watch, the app's title, cpus and memory. With no key=value it prints them. cpus and memory apply from the next time Windows starts.",
         ],
@@ -720,7 +721,15 @@ const GROUPS: readonly Group[] = [
         summary: "what agents may do in a VM; can only narrow it",
         usage: [
           "agents [-i name] [mcp=LEVEL] [cua=LEVEL] [--json]",
+          "agents --policy",
           "agents --check=JSON",
+        ],
+        options: [
+          ["--policy", "every layer as JSON, with what each VM may use"],
+          [
+            "--check",
+            "check a proposed agents section; says what it allows beyond today's",
+          ],
         ],
         notes: [
           "LEVEL is off, observe, interact or full. Everything starts off. Without -i it shows or narrows the levels for every VM; -i narrows one VM.",

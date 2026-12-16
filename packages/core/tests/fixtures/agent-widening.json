@@ -1,0 +1,159 @@
+[
+  {
+    "name": "turning a level on for every VM",
+    "before": null,
+    "after": { "winvm": { "mcp": "observe" } },
+    "widens": [
+      {
+        "kind": "level",
+        "iface": "mcp",
+        "scope": null,
+        "from": "off",
+        "to": "observe"
+      }
+    ]
+  },
+  {
+    "name": "dropping a VM's lower level so it inherits a higher one",
+    "before": {
+      "winvm": { "mcp": "full" },
+      "instances": { "a": { "mcp": "observe" } }
+    },
+    "after": { "winvm": { "mcp": "full" } },
+    "widens": [
+      {
+        "kind": "level",
+        "iface": "mcp",
+        "scope": "a",
+        "from": "observe",
+        "to": "full"
+      }
+    ]
+  },
+  {
+    "name": "giving one VM its own level",
+    "before": null,
+    "after": { "instances": { "a": { "cua": "interact" } } },
+    "widens": [
+      {
+        "kind": "level",
+        "iface": "cua",
+        "scope": "a",
+        "from": "off",
+        "to": "interact"
+      }
+    ]
+  },
+  {
+    "name": "raising every VM's level names only that layer, not VMs that keep their own",
+    "before": {
+      "winvm": { "mcp": "observe" },
+      "instances": { "a": { "mcp": "full" }, "b": { "cua": "off" } }
+    },
+    "after": {
+      "winvm": { "mcp": "interact" },
+      "instances": { "a": { "mcp": "full" }, "b": { "cua": "off" } }
+    },
+    "widens": [
+      {
+        "kind": "level",
+        "iface": "mcp",
+        "scope": null,
+        "from": "observe",
+        "to": "interact"
+      }
+    ]
+  },
+  {
+    "name": "adding write to a folder",
+    "before": {
+      "winvm": { "folders": [{ "path": "~/Downloads", "ops": ["read"] }] }
+    },
+    "after": {
+      "winvm": {
+        "folders": [{ "path": "~/Downloads", "ops": ["read", "write"] }]
+      }
+    },
+    "widens": [
+      { "kind": "folder", "scope": null, "path": "~/Downloads", "op": "write" }
+    ]
+  },
+  {
+    "name": "a new folder with access, but not one with none",
+    "before": null,
+    "after": {
+      "winvm": {
+        "folders": [
+          { "path": "~/Work", "ops": [] },
+          { "path": "~/Pics", "ops": ["read"] }
+        ]
+      }
+    },
+    "widens": [
+      { "kind": "folder", "scope": null, "path": "~/Pics", "op": "read" }
+    ]
+  },
+  {
+    "name": "adding write to one VM's folder",
+    "before": {
+      "instances": {
+        "vm1": { "folders": [{ "path": "~/Shared", "ops": ["read"] }] }
+      }
+    },
+    "after": {
+      "instances": {
+        "vm1": { "folders": [{ "path": "~/Shared", "ops": ["read", "write"] }] }
+      }
+    },
+    "widens": [
+      { "kind": "folder", "scope": "vm1", "path": "~/Shared", "op": "write" }
+    ]
+  },
+  {
+    "name": "lowering levels",
+    "before": { "winvm": { "mcp": "full", "cua": "observe" } },
+    "after": { "winvm": { "mcp": "observe" } },
+    "widens": []
+  },
+  {
+    "name": "a VM taking the level it already inherits",
+    "before": { "winvm": { "mcp": "interact" } },
+    "after": {
+      "winvm": { "mcp": "interact" },
+      "instances": { "a": { "mcp": "interact" } }
+    },
+    "widens": []
+  },
+  {
+    "name": "taking write away",
+    "before": {
+      "winvm": {
+        "folders": [{ "path": "~/Downloads", "ops": ["read", "write"] }]
+      }
+    },
+    "after": {
+      "winvm": { "folders": [{ "path": "~/Downloads", "ops": ["read"] }] }
+    },
+    "widens": []
+  },
+  {
+    "name": "clearing everything",
+    "before": {
+      "winvm": {
+        "mcp": "full",
+        "folders": [{ "path": "~/Downloads", "ops": ["read"] }]
+      }
+    },
+    "after": null,
+    "widens": []
+  },
+  {
+    "name": "writing off explicitly where it was unset",
+    "before": null,
+    "after": {
+      "winvm": { "mcp": "off" },
+      "instances": { "a": { "cua": "off" } }
+    },
+    "widens": []
+  }
+]

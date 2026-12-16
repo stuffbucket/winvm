@@ -93,13 +93,9 @@ import {
   presetDisplaySize,
   screenPresetFromMenu,
 } from "./features/screen/sizes"
-import { type SettingsSection, sectionOf } from "./features/settings/notify"
+import { type SettingsTab, tabOf } from "./features/settings/notify"
 import { SettingsDialog } from "./features/settings/SettingsDialog"
-import {
-  DEFAULT_SETTINGS,
-  loadSettings,
-  savePauseOverlay,
-} from "./features/settings/settings"
+import { useViewerSettings } from "./features/settings/settings"
 import { useSharedFolder } from "./features/sharedfolder/useSharedFolder"
 import {
   defaultShell,
@@ -165,9 +161,7 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
   const [actualSize, setActualSize] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsFocus, setSettingsFocus] = useState<SettingsSection | null>(
-    null,
-  )
+  const [settingsFocus, setSettingsFocus] = useState<SettingsTab | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [startedFrom, setStartedFrom] = useState<Phase | null>(null)
   const [open, setOpen] = useState<{ id: PanelId; anchor: HTMLElement } | null>(
@@ -401,7 +395,7 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
     w.name,
     phase,
     guestReady,
-    detailsOpen || settingsOpen,
+    detailsOpen && !settingsOpen,
   )
 
   const run = (verb: Verb, arg?: string): void => {
@@ -409,23 +403,15 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
     void w.act(verb, arg)
   }
 
-  const [pauseOverlay, setPauseOverlay] = useState(
-    DEFAULT_SETTINGS.pauseOverlay,
-  )
-  useEffect(() => {
-    let gone = false
-    void loadSettings(winvm).then((s) => {
-      if (!gone) setPauseOverlay(s.pauseOverlay)
-    })
-    return () => {
-      gone = true
-    }
-  }, [])
+  const viewer = useViewerSettings()
+  const pauseOverlay = viewer.settings?.["viewer.pauseOverlay"] !== false
   const changePauseOverlay = (on: boolean): void => {
-    setPauseOverlay(on)
-    void savePauseOverlay(winvm, on).then((why) => {
-      if (why !== null)
-        setNotice({ tone: "error", title: t("settings.failed"), detail: why })
+    viewer.write("viewer.pauseOverlay", on).catch((e: unknown) => {
+      setNotice({
+        tone: "error",
+        title: t("settings.failed"),
+        detail: errorMessage(e),
+      })
     })
   }
   const openPauseMenu = (): void => {
@@ -806,10 +792,10 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
     const openTarget = (): void => {
       takeNotificationTarget().then(
         (target) => {
-          const section = sectionOf(target)
-          if (section === null) return
+          const tab = tabOf(target)
+          if (tab === null) return
           menuHandler.current("settings")
-          setSettingsFocus(section)
+          setSettingsFocus(tab)
         },
         () => undefined,
       )
@@ -1303,10 +1289,9 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
           key={w.name}
           instance={w.name}
           names={w.names}
-          title={title ?? t("app.name")}
-          machineInfo={machineInfo}
-          pauseOverlay={pauseOverlay}
-          onPauseOverlay={changePauseOverlay}
+          phase={phase}
+          guestReady={guestReady}
+          viewer={viewer}
           systemKeys={systemKeys}
           onAllowSystemKeys={allowSystemKeys}
           focus={settingsFocus}

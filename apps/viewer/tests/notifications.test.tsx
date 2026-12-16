@@ -1,14 +1,21 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import { GlobalRegistrator } from "@happy-dom/global-registrator"
+import type { JSX } from "react"
 
 GlobalRegistrator.register()
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const { act } = await import("react")
 const { createRoot } = await import("react-dom/client")
-const { Notifications } = await import(
-  "../ui/src/features/settings/Notifications"
+const { NotificationsTab } = await import(
+  "../ui/src/features/settings/NotificationsTab"
+)
+const { parseSettings, useViewerSettings } = await import(
+  "../ui/src/features/settings/settings"
 )
 const notify = await import("../ui/src/features/settings/notify")
+const { FakeSettings } = await import("./settings-fake")
+const dom = await import("./settings-dom")
+const { button, checked, click, problemOf, row, settle, switchIn } = dom
 
 type State = import("../ui/src/features/settings/notify").PermissionState
 
@@ -21,107 +28,38 @@ afterEach(() => {
 })
 afterAll(() => GlobalRegistrator.unregister())
 
-interface Fake {
-  state: State
-  settings: Record<string, boolean>
-  writes: string[][]
-  allows: number
-  opened: number
-  failWrites: boolean
-}
-
-const settle = async (): Promise<void> => {
-  await act(async () => {
-    for (let i = 0; i < 5; i += 1) await Promise.resolve()
-  })
+function Tab(): JSX.Element {
+  return <NotificationsTab viewer={useViewerSettings()} />
 }
 
 async function render(
   state: State,
   settings: Record<string, boolean> = {},
-): Promise<{ host: HTMLElement; fake: Fake }> {
-  const fake: Fake = {
-    state,
-    settings: { "viewer.pauseOverlay": true, ...settings },
-    writes: [],
-    allows: 0,
-    opened: 0,
-    failWrites: false,
-  }
-  const status = (): unknown => ({
-    state: fake.state,
-    reason:
-      fake.state === "unavailable"
-        ? "TEST: not running from an app bundle"
-        : null,
-  })
-  Object.assign(window, {
-    __TAURI__: {
-      core: {
-        invoke: (cmd: string, args?: { args?: string[] }) => {
-          if (cmd === "notifications_status") return Promise.resolve(status())
-          if (cmd === "notifications_allow") {
-            fake.allows += 1
-            fake.state = "allowed"
-            return Promise.resolve(status())
-          }
-          if (cmd === "notifications_open_settings") {
-            fake.opened += 1
-            return Promise.resolve(null)
-          }
-          if (cmd === "winvm") {
-            const a = args?.args ?? []
-            const sets = a.filter((x) => x.includes("="))
-            if (sets.length > 0) {
-              fake.writes.push(a)
-              if (fake.failWrites)
-                return Promise.resolve({
-                  code: 1,
-                  stdout: "",
-                  stderr: "settings.json is read-only",
-                })
-              for (const s of sets) {
-                const [k, v] = s.split("=")
-                fake.settings[k ?? ""] = v === "true"
-              }
-            }
-            return Promise.resolve({
-              code: 0,
-              stdout: JSON.stringify(fake.settings),
-              stderr: "",
-            })
-          }
-          return Promise.reject(new Error(`unexpected ${cmd}`))
-        },
-      },
-      event: { listen: () => Promise.resolve(() => undefined) },
-    },
-  })
+): Promise<{ host: HTMLElement; fake: InstanceType<typeof FakeSettings> }> {
+  const fake = new FakeSettings([])
+  fake.notify = state
+  Object.assign(fake.settings, settings)
+  fake.install()
   const host = document.createElement("div")
   document.body.append(host)
   root = createRoot(host)
   await act(() => {
-    root?.render(<Notifications />)
+    root?.render(<Tab />)
     return Promise.resolve()
   })
   await settle()
   return { host, fake }
 }
 
-const statusText = (host: HTMLElement): string =>
-  host.querySelector('[role="status"]')?.textContent ?? ""
-const buttons = (host: HTMLElement): string[] =>
-  [...host.querySelectorAll("button")].map((b) => b.textContent)
-const box = (host: HTMLElement, label: string): HTMLInputElement => {
-  const found = [...host.querySelectorAll("label")].find(
-    (l) => l.textContent === label,
+const PERMISSION = "Notifications from winvm"
+const permission = (host: HTMLElement): string =>
+  row(host, PERMISSION).querySelector(".settings-row__hint")?.textContent ?? ""
+const fixes = (host: HTMLElement): string[] =>
+  [...row(host, PERMISSION).querySelectorAll("button")].map(
+    (b) => b.textContent,
   )
-  const input = found?.querySelector("input")
-  if (!(input instanceof HTMLInputElement)) throw new Error(`no ${label}`)
-  return input
-}
 
-describe("the Notifications section", () => {
+describe("the Notifications tab", () => {
   test("says what macOS allows and offers the one fix that applies", async () => {
     const want: Readonly<Record<State, [string, string[]]>> = {
       allowed: ["winvm can show notifications.", []],
@@ -133,9 +71,9 @@ describe("the Notifications section", () => {
     }
     for (const state of notify.PERMISSION_STATES) {
       const { host } = await render(state)
-      const [text, fixes] = want[state]
-      expect([state, statusText(host).includes(text)]).toEqual([state, true])
-      expect([state, buttons(host)]).toEqual([state, fixes])
+      const [text, offered] = want[state]
+      expect([state, permission(host).includes(text)]).toEqual([state, true])
+      expect([state, fixes(host)]).toEqual([state, offered])
       act(() => root?.unmount())
       root = null
       document.body.replaceChildren()
@@ -144,66 +82,71 @@ describe("the Notifications section", () => {
 
   test("shows why this copy can't post", async () => {
     const { host } = await render("unavailable")
-    expect(host.textContent).toContain("TEST: not running from an app bundle")
+    expect(permission(host)).toContain("TEST: not running from an app bundle")
   })
 
   test("asks macOS only when the user presses Allow", async () => {
     const { host, fake } = await render("not-asked")
     expect(fake.allows).toBe(0)
-    const allow = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent === "Allow Notifications…",
-    )
-    await act(() => {
-      allow?.click()
-      return Promise.resolve()
-    })
-    await settle()
+    await click(button(host, "Allow Notifications…"))
     expect(fake.allows).toBe(1)
-    expect(statusText(host)).toBe("winvm can show notifications.")
-    expect(buttons(host)).toEqual([])
+    expect(permission(host)).toBe("winvm can show notifications.")
+    expect(fixes(host)).toEqual([])
   })
 
   test("opens winvm's page in System Settings", async () => {
     const { host, fake } = await render("denied")
-    await act(() => {
-      host.querySelector("button")?.click()
-      return Promise.resolve()
-    })
+    await click(button(host, "Open System Settings"))
     expect(fake.opened).toBe(1)
   })
 
-  test("reads each kind's switch and saves a change at once", async () => {
+  test("reads each kind's switch from the shared settings and saves a change at once", async () => {
     const { host, fake } = await render("allowed", {
       "notifications.updates": false,
     })
-    expect(box(host, "Agent access requests").checked).toBe(true)
-    expect(box(host, "Updates").checked).toBe(false)
-    await act(() => {
-      box(host, "Agent access requests").click()
-      return Promise.resolve()
-    })
-    await settle()
-    expect(fake.writes).toEqual([
+    expect(checked(switchIn(host, "Agent access requests"))).toBe(true)
+    expect(checked(switchIn(host, "Updates"))).toBe(false)
+    await click(switchIn(host, "Agent access requests"))
+    expect(fake.writes("settings")).toEqual([
       ["settings", "notifications.agentAccess=false", "--json"],
     ])
-    expect(box(host, "Agent access requests").checked).toBe(false)
+    expect(checked(switchIn(host, "Agent access requests"))).toBe(false)
+    const hint = row(host, "Agent access requests").querySelector(
+      ".settings-row__hint",
+    )
     expect(
-      box(host, "Agent access requests").getAttribute("aria-describedby"),
-    ).toBe("notifications-hint-agentAccess")
+      switchIn(host, "Agent access requests").getAttribute("aria-describedby"),
+    ).toBe(hint?.id ?? "missing")
+    expect(fake.calls.filter((c) => c[0] === "settings")).toHaveLength(2)
   })
 
-  test("puts a switch back and says why when saving fails", async () => {
+  test("puts a switch back and says why under its row when saving fails", async () => {
     const { host, fake } = await render("allowed")
     fake.failWrites = true
+    await click(switchIn(host, "Updates"))
+    expect(checked(switchIn(host, "Updates"))).toBe(true)
+    expect(problemOf(host, "Updates")).toContain("Couldn't save that setting")
+    expect(problemOf(host, "Updates")).toContain("settings.json is read-only")
+  })
+
+  test("a settings file that can't be read offers to try again and shows no invented values", async () => {
+    const fake = new FakeSettings([])
+    fake.failReads = true
+    fake.install()
+    const host = document.createElement("div")
+    document.body.append(host)
+    root = createRoot(host)
     await act(() => {
-      box(host, "Updates").click()
+      root?.render(<Tab />)
       return Promise.resolve()
     })
     await settle()
-    expect(box(host, "Updates").checked).toBe(true)
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-      "settings.json is read-only",
-    )
+    expect(host.textContent).toContain("Couldn't read your settings")
+    expect(checked(switchIn(host, "Updates"))).toBe(false)
+    expect(switchIn(host, "Updates").hasAttribute("data-disabled")).toBe(true)
+    fake.failReads = false
+    await click(button(host, "Try Again"))
+    expect(checked(switchIn(host, "Updates"))).toBe(true)
   })
 })
 
@@ -219,22 +162,17 @@ describe("notification state", () => {
     })
   })
 
-  test("kinds default on and ignore other settings", () => {
-    expect(notify.parseKinds("not json")).toEqual(notify.DEFAULT_KINDS)
+  test("settings are what the CLI says, or nothing; never a guess", () => {
+    expect(parseSettings("not json")).toBeNull()
     expect(
-      notify.parseKinds(
-        JSON.stringify({
-          "notifications.agentAccess": false,
-          "notifications.updates": "yes",
-        }),
-      ),
-    ).toEqual({ agentAccess: false, updates: true })
+      parseSettings(JSON.stringify({ "notifications.agentAccess": false })),
+    ).toBeNull()
   })
 
-  test("a click's target opens only a known Settings section", () => {
-    expect(notify.sectionOf("settings/agents")).toBe("agents")
-    expect(notify.sectionOf("settings/notifications")).toBe("notifications")
-    expect(notify.sectionOf("updates")).toBe(null)
-    expect(notify.sectionOf(null)).toBe(null)
+  test("a click's target opens only a known Settings tab", () => {
+    expect(notify.tabOf("settings/agents")).toBe("agents")
+    expect(notify.tabOf("settings/notifications")).toBe("notifications")
+    expect(notify.tabOf("updates")).toBe(null)
+    expect(notify.tabOf(null)).toBe(null)
   })
 })

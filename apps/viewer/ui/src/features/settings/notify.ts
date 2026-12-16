@@ -26,33 +26,6 @@ export function parseStatus(raw: unknown): NotificationStatus {
 }
 
 export const NOTICE_KINDS = ["agentAccess", "updates"] as const
-export type NoticeKind = (typeof NOTICE_KINDS)[number]
-export type Kinds = Readonly<Record<NoticeKind, boolean>>
-
-export const DEFAULT_KINDS: Kinds = { agentAccess: true, updates: true }
-
-const settingKey = (kind: NoticeKind): string => `notifications.${kind}`
-
-export function parseKinds(stdout: string): Kinds {
-  let raw: unknown
-  try {
-    raw = JSON.parse(stdout)
-  } catch {
-    return DEFAULT_KINDS
-  }
-  const got = z.record(z.string(), z.unknown()).safeParse(raw).data ?? {}
-  const value = (kind: NoticeKind): boolean => {
-    const v = got[settingKey(kind)]
-    return typeof v === "boolean" ? v : DEFAULT_KINDS[kind]
-  }
-  return { agentAccess: value("agentAccess"), updates: value("updates") }
-}
-
-export const kindArgs = (kind: NoticeKind, on: boolean): string[] => [
-  "settings",
-  `${settingKey(kind)}=${String(on)}`,
-  "--json",
-]
 
 export type Remedy = "allow" | "openSettings" | null
 
@@ -63,9 +36,15 @@ export const remedyFor = (state: PermissionState): Remedy =>
       ? "openSettings"
       : null
 
-export type SettingsSection = "notifications" | "agents"
+export const SETTINGS_TABS = [
+  "general",
+  "notifications",
+  "agents",
+  "vm",
+] as const
+export type SettingsTab = (typeof SETTINGS_TABS)[number]
 
-export function sectionOf(target: string | null): SettingsSection | null {
+export function tabOf(target: string | null): SettingsTab | null {
   if (target === "settings/notifications") return "notifications"
   if (target === "settings/agents") return "agents"
   return null

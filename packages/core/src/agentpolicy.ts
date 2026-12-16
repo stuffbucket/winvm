@@ -6,7 +6,7 @@ import type { CuaExtra, McpTool } from "./agentnames"
 import type { Args } from "./args"
 import { isValidInstanceName } from "./args"
 import type { ActionName } from "./cua"
-import { home as stateDir } from "./paths"
+import { listInstances, home as stateDir } from "./paths"
 import { loadSection, settingsPath, writeSection } from "./settings"
 import { configDir, dataDir } from "./xdg"
 
@@ -631,17 +631,54 @@ export function withLevels(
   }
 }
 
-export function widenings(
-  p: Policy,
-  instance: string | null,
-  changes: Levels,
-): readonly string[] {
-  return IFACES.flatMap((iface) => {
-    const to = changes[iface]
-    const { level } = levelIn(p, iface, instance)
-    return to !== undefined && rank(to) > rank(level)
-      ? [`${iface}: ${level} → ${to}`]
-      : []
+export type Widening =
+  | {
+      readonly kind: "level"
+      readonly iface: Iface
+      readonly scope: string | null
+      readonly from: Level
+      readonly to: Level
+    }
+  | {
+      readonly kind: "folder"
+      readonly scope: string | null
+      readonly path: string
+      readonly op: Op
+    }
+
+const layerIn = (p: Policy, scope: string | null): Layer | undefined =>
+  scope === null ? p.winvm : p.instances[scope]
+
+const grantsIn = (p: Policy, scope: string | null): readonly string[] =>
+  (layerIn(p, scope)?.folders ?? []).flatMap((f) =>
+    f.ops.map((op) => JSON.stringify([f.path, op])),
+  )
+
+export function widenings(before: Policy, after: Policy): readonly Widening[] {
+  const scopes = [
+    null,
+    ...new Set([
+      ...Object.keys(before.instances),
+      ...Object.keys(after.instances),
+    ]),
+  ]
+  return scopes.flatMap((scope): Widening[] => {
+    const levels = IFACES.flatMap((iface): Widening[] => {
+      const from = levelIn(before, iface, scope).level
+      const to = levelIn(after, iface, scope).level
+      const own = (p: Policy): Level | undefined => layerIn(p, scope)?.[iface]
+      return own(before) !== own(after) && rank(to) > rank(from)
+        ? [{ kind: "level", iface, scope, from, to }]
+        : []
+    })
+    const had = new Set(grantsIn(before, scope))
+    const folders = grantsIn(after, scope)
+      .filter((g) => !had.has(g))
+      .map((g): Widening => {
+        const [path, op] = JSON.parse(g) as [string, Op]
+        return { kind: "folder", scope, path, op }
+      })
+    return [...levels, ...folders]
   })
 }
 
@@ -657,7 +694,28 @@ export function forgetAgents(instance: string, env: Env = process.env): void {
 }
 
 const AGENTS_USAGE =
-  "usage: winvm agents [-i name] [mcp=LEVEL] [cua=LEVEL] [--json] | winvm agents --check=JSON"
+  "usage: winvm agents [-i name] [mcp=LEVEL] [cua=LEVEL] [--json] | winvm agents --policy | winvm agents --check=JSON"
+
+export function agentsView(
+  stored: Loaded,
+  proposed: Policy,
+  instances: readonly string[] = listInstances(),
+): Record<string, unknown> {
+  const vms = [
+    ...new Set([...instances, ...Object.keys(proposed.instances)]),
+  ].sort()
+  return {
+    levels: LEVELS,
+    agents: policyJson(proposed),
+    error: stored.error,
+    widens: widenings(stored.policy, proposed),
+    vms: vms.map((name) => ({ name, transfer: transferFolder(name) })),
+  }
+}
+
+function printView(stored: Loaded, proposed: Policy): void {
+  console.log(JSON.stringify(agentsView(stored, proposed)))
+}
 
 function checkCmd(proposed: string, env: Env): number {
   let raw: unknown
@@ -672,7 +730,7 @@ function checkCmd(proposed: string, env: Env): number {
     console.error(`::error::${policy}`)
     return 1
   }
-  console.log(JSON.stringify(policyJson(policy)))
+  printView(loadPolicy(env), policy)
   return 0
 }
 
@@ -736,6 +794,11 @@ function show(
 export function agentsCmd(args: Args, env: Env = process.env): number {
   const proposed = args.flags.get("check")
   if (proposed !== undefined) return checkCmd(proposed, env)
+  if (args.flags.has("policy")) {
+    const loaded = loadPolicy(env)
+    printView(loaded, loaded.policy)
+    return 0
+  }
   const instance = args.flags.get("instance") ?? null
   if (instance !== null && !isValidInstanceName(instance)) {
     console.error(`::error::"${instance}" isn't an instance name`)
@@ -752,18 +815,17 @@ export function agentsCmd(args: Args, env: Env = process.env): number {
       console.error(`::error::${loaded.error}`)
       return 1
     }
-    const wider = widenings(loaded.policy, instance, changes)
+    const next = withLevels(loaded.policy, instance, changes)
+    const wider = widenings(loaded.policy, next).map((w) =>
+      w.kind === "level" ? `${w.iface}: ${w.from} → ${w.to}` : w.path,
+    )
     if (wider.length > 0) {
       console.error(
         `::error::winvm agents only narrows access (${wider.join(", ")}). Allowing more is done by you in the winvm app, which confirms it's you.`,
       )
       return 1
     }
-    writeSection(
-      "agents",
-      policyJson(withLevels(loaded.policy, instance, changes)),
-      env,
-    )
+    writeSection("agents", policyJson(next), env)
   }
   show(loadPolicy(env), instance, args.flags.has("json"), env)
   return 0

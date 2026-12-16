@@ -326,6 +326,53 @@
     const hit = args.find((a) => a.startsWith(`--${key}=`))
     return hit === undefined ? undefined : hit.slice(key.length + 3)
   }
+  const AGENT_LEVELS = ["off", "observe", "interact", "full"]
+  const fakeWidens = (before, after) => {
+    const layer = (p, scope) =>
+      (scope === null ? p?.winvm : p?.instances?.[scope]) ?? {}
+    const level = (p, iface, scope) =>
+      (scope === null ? undefined : layer(p, scope)[iface]) ??
+      layer(p, null)[iface] ??
+      "off"
+    const grants = (p, scope) =>
+      (layer(p, scope).folders ?? []).flatMap((f) =>
+        f.ops.map((op) => `${f.path}\0${op}`),
+      )
+    const scopes = [
+      null,
+      ...new Set([
+        ...Object.keys(before?.instances ?? {}),
+        ...Object.keys(after?.instances ?? {}),
+      ]),
+    ]
+    return scopes.flatMap((scope) => [
+      ...["mcp", "cua"].flatMap((iface) => {
+        const from = level(before, iface, scope)
+        const to = level(after, iface, scope)
+        return layer(before, scope)[iface] !== layer(after, scope)[iface] &&
+          AGENT_LEVELS.indexOf(to) > AGENT_LEVELS.indexOf(from)
+          ? [{ kind: "level", iface, scope, from, to }]
+          : []
+      }),
+      ...grants(after, scope)
+        .filter((g) => !grants(before, scope).includes(g))
+        .map((g) => {
+          const [path, op] = g.split("\0")
+          return { kind: "folder", scope, path, op }
+        }),
+    ])
+  }
+
+  const vmNames = () =>
+    firstRun
+      ? []
+      : [
+          status.name,
+          ...(query.get("machines") ?? "")
+            .split(",")
+            .filter(Boolean)
+            .map((m) => m.split(":")[0]),
+        ]
 
   async function run(args) {
     const [verb, ...rest] = args
@@ -378,6 +425,13 @@
         },
       })
     if (verb === "config") {
+      const target = rest[rest.indexOf("-i") + 1]
+      if (!vmNames().includes(target))
+        return {
+          code: 1,
+          stdout: "",
+          stderr: `::error::no such instance "${target}"\n`,
+        }
       for (const arg of rest) {
         const [key, value] = arg.split("=")
         if (Object.hasOwn(policy, key))
@@ -401,9 +455,30 @@
     }
     if (verb === "agents") {
       const proposed = flag(rest, "check")
-      return proposed === undefined
-        ? out("", 2)
-        : out(JSON.stringify(JSON.parse(proposed)))
+      if (proposed === undefined && !rest.includes("--policy"))
+        return out("", 2)
+      const next =
+        proposed === undefined
+          ? (settings.agents ?? null)
+          : JSON.parse(proposed)
+      if (JSON.stringify(next).includes("/.ssh"))
+        return {
+          code: 1,
+          stdout: "",
+          stderr:
+            "::error::agents.winvm.folders[0].path ~/.ssh: winvm's own files and keys are always off-limits\n",
+        }
+      const names = vmNames()
+      return out({
+        levels: AGENT_LEVELS,
+        agents: next,
+        error: null,
+        widens: fakeWidens(settings.agents ?? null, next),
+        vms: names.map((name) => ({
+          name,
+          transfer: `~/winvm-transfer/${name}`,
+        })),
+      })
     }
     if (verb === "settings" && rest[0] !== "--section") {
       for (const a of rest.filter((x) => x.includes("="))) {
@@ -601,6 +676,10 @@
             ...(window.__agentApplies ?? []),
             { agents: args.agents, change: args.change },
           ]
+          if (args.change !== null && query.get("touchid") === "hold")
+            await new Promise(() => undefined)
+          if (args.change !== null && query.get("touchid") === "cancel")
+            throw { kind: "cancelled", message: "you cancelled" }
           if (args.agents === null) delete settings.agents
           else settings.agents = args.agents
           return null

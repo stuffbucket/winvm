@@ -178,21 +178,31 @@ export const DetailsMacOnly = scenario("Details, no guest agent", {
   shows: ".panel .resources",
 })
 
-export const SettingsPolicy = scenario("Settings, policy", {
-  steps: async (app) => {
-    await open("settings")(app)
-    await waitFor(app, ".settings-dialog")
-  },
-})
+const settings = (tab: string, shows: string) =>
+  scenario(`Settings, ${tab}`, {
+    query: { state: "running", machines: "test-build:stopped" },
+    steps: async (app) => {
+      await open("settings")(app)
+      await waitFor(app, ".settings-dialog")
+      await press(app, tab)
+      ;(app.doc.activeElement as HTMLElement | null)?.blur()
+    },
+    shows,
+  })
 
-export const SettingsHardware = scenario("Settings, hardware", {
-  steps: async (app) => {
-    await open("settings")(app)
-    await waitFor(app, ".settings-dialog")
-    await clickText(app, "Processors, memory and disk")
-  },
-  shows: ".settings-dialog .number-field",
-})
+export const SettingsGeneral = settings("General", ".settings-dialog .switch")
+
+export const SettingsNotifications = settings(
+  "Notifications",
+  ".settings-dialog .settings-group",
+)
+
+export const SettingsAgents = settings(
+  "AI Agents",
+  ".settings-dialog .segmented",
+)
+
+export const SettingsVm = settings("VM", ".settings-dialog .number-field")
 
 export const Checkpoints = scenario("Saves", { steps: checkpoints })
 

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { winvm } from "../../backend"
+import { cliError, errorMessage, winvm } from "../../backend"
+import { cliFailure } from "../../components/settings/save"
 import { t } from "../../i18n"
 import type { Phase } from "../../model"
-import { cliError } from "../sharedfolder/folder"
 import {
   infoArgs,
   type MachineInfo,
@@ -16,7 +16,7 @@ export interface MachineInfoView {
   readonly info: MachineInfo | null
   readonly error: string | null
   readonly working: boolean
-  setSize(change: Partial<Size>): void
+  readonly setSize: (change: Partial<Size>) => Promise<void>
 }
 
 export function useMachineInfo(
@@ -47,14 +47,10 @@ export function useMachineInfo(
       if (n !== reads.current || shown.current !== name) return
       const got = out.code === 0 ? parseMachineInfo(out.stdout) : null
       if (got !== null) setInfo(got)
-      setError(
-        got === null
-          ? `${t("hardware.readError")} ${cliError(out)}`.trim()
-          : null,
-      )
+      setError(got === null ? cliError(out) || t("hardware.readError") : null)
     } catch (e: unknown) {
       if (n !== reads.current || shown.current !== name) return
-      setError(`${t("hardware.readError")} ${String(e)}`)
+      setError(errorMessage(e) || t("hardware.readError"))
     }
   }, [])
 
@@ -68,25 +64,18 @@ export function useMachineInfo(
   }, [query, read])
 
   const setSize = useCallback(
-    (change: Partial<Size>): void => {
+    async (change: Partial<Size>): Promise<void> => {
       const name = shown.current
       if (name === null) return
       setWorking(name)
-      setError(null)
       reads.current++
-      void (async () => {
-        try {
-          const out = await winvm(...sizeArgs(name, change))
-          if (shown.current !== name) return
-          await read(name)
-          if (out.code !== 0)
-            setError(cliError(out) || t("hardware.changeError"))
-        } catch (e: unknown) {
-          if (shown.current === name) setError(String(e))
-        } finally {
-          setWorking((w) => (w === name ? null : w))
-        }
-      })()
+      try {
+        const out = await winvm(...sizeArgs(name, change))
+        if (shown.current === name) await read(name)
+        if (out.code !== 0) throw cliFailure(t("hardware.changeError"), out)
+      } finally {
+        setWorking((w) => (w === name ? null : w))
+      }
     },
     [read],
   )

@@ -11,6 +11,7 @@ const { SharedFolder } = await import(
   "../ui/src/features/sharedfolder/SharedFolder"
 )
 const folder = await import("../ui/src/features/sharedfolder/folder")
+const { cliError } = await import("../ui/src/backend")
 const { useSharedFolder } = await import(
   "../ui/src/features/sharedfolder/useSharedFolder"
 )
@@ -131,14 +132,14 @@ describe("the share commands", () => {
 
   it("errors read as what follows ::error::, else everything printed", () => {
     expect(
-      folder.cliError({
+      cliError({
         code: 1,
         stdout: "",
         stderr: "::error::That folder doesn't exist.\n",
       }),
     ).toBe("That folder doesn't exist.")
     expect(
-      folder.cliError({
+      cliError({
         code: 1,
         stdout: "",
         stderr: "unknown command share\n",

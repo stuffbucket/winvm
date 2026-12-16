@@ -3,8 +3,13 @@ import { type JSX, useEffect, useRef, useState } from "react"
 import { copyText } from "../../backend"
 import { Icon } from "../../components/Icon"
 import { OneLine } from "../../components/OneLine"
+import {
+  SettingsGroup,
+  SettingsRow,
+} from "../../components/settings/SettingsLayout"
 import { COPIED_FEEDBACK_MS } from "../../constants"
 import { t } from "../../i18n"
+import { MachineInfoState } from "./Hardware"
 import { endpoint, forwardKey, listenerKey, windowsAddress } from "./info"
 import type { MachineInfoView } from "./useMachineInfo"
 
@@ -39,35 +44,39 @@ function CopyRow({
       .catch(() => undefined)
   }
   return (
-    <div className="kv__row kv__row--center">
-      <dt>{label}</dt>
-      <dd className="copyable">
-        <OneLine value={value} />
-        <button
-          type="button"
-          className="btn btn--ghost btn--icon"
-          aria-label={tip}
-          title={tip}
-          onClick={onCopy}
-        >
-          <Icon name={copied ? "check" : "copy"} />
-        </button>
-      </dd>
-    </div>
+    <SettingsRow
+      label={label}
+      control={
+        <span className="settings-value copyable">
+          <OneLine value={value} />
+          <button
+            type="button"
+            className="btn btn--ghost btn--icon"
+            aria-label={tip}
+            title={tip}
+            onClick={onCopy}
+          >
+            <Icon name={copied ? "check" : "copy"} />
+          </button>
+        </span>
+      }
+    />
   )
 }
 
 export function Network({
   view,
+  label,
 }: {
   readonly view: MachineInfoView
+  readonly label?: string
 }): JSX.Element {
   const info = view.info
   if (info === null)
-    return view.error === null ? (
-      <p className="panel__note">{t("state.loading")}</p>
-    ) : (
-      <p className="action__error">{view.error}</p>
+    return (
+      <SettingsGroup label={label}>
+        <MachineInfoState view={view} />
+      </SettingsGroup>
     )
 
   const n = info.network
@@ -91,12 +100,12 @@ export function Network({
   ]
 
   return (
-    <div className="action">
-      <dl className="kv">
-        <div className="kv__row">
-          <dt>{t("network.mode")}</dt>
-          <dd>{mode}</dd>
-        </div>
+    <>
+      <SettingsGroup label={label} footer={<p>{t("settings.networkHint")}</p>}>
+        <SettingsRow
+          label={t("network.mode")}
+          control={<span className="settings-value">{mode}</span>}
+        />
         <CopyRow
           label={
             n.windows?.adapter == null
@@ -107,31 +116,28 @@ export function Network({
         />
         <CopyRow label={t("network.gateway")} value={n.gateway} />
         <CopyRow label={t("network.dns")} value={n.dns} />
-      </dl>
-
-      <div className="action__section">
-        <p className="action__label">{t("network.ports")}</p>
+      </SettingsGroup>
+      <SettingsGroup
+        label={t("network.ports")}
+        footer={<p>{t("network.reach", { gateway: n.gateway })}</p>}
+      >
         {ports.length === 0 ? (
-          <p className="action__hint">
-            {t(info.running ? "network.noPorts" : "network.portsWhenRunning")}
-          </p>
+          <SettingsRow
+            label={t(
+              info.running ? "network.noPorts" : "network.portsWhenRunning",
+            )}
+          />
         ) : (
-          <dl className="kv kv--stacked">
-            {ports.map((p) => (
-              <CopyRow
-                key={p.key}
-                label={p.label}
-                value={p.value}
-                copy={p.copy}
-              />
-            ))}
-          </dl>
+          ports.map((p) => (
+            <CopyRow
+              key={p.key}
+              label={p.label}
+              value={p.value}
+              copy={p.copy}
+            />
+          ))
         )}
-        <p className="action__hint">
-          {t("network.reach", { gateway: n.gateway })}
-        </p>
-      </div>
-      {view.error !== null && <p className="action__error">{view.error}</p>}
-    </div>
+      </SettingsGroup>
+    </>
   )
 }

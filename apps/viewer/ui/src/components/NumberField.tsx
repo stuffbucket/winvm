@@ -1,18 +1,17 @@
 import { NumberField as BaseNumberField } from "@base-ui/react/number-field"
-import type { JSX } from "react"
+import { type JSX, useRef } from "react"
 
 import { Icon } from "./Icon"
 
 export interface NumberFieldProps {
   readonly value: number
   readonly min: number
-  readonly max: number
+  readonly max?: number | undefined
   readonly step?: number
   readonly disabled?: boolean
   readonly label: string
   readonly decrementLabel: string
   readonly incrementLabel: string
-  readonly unit?: string
   onValueChange: (value: number) => void
   onValueCommitted: (value: number) => void
 }
@@ -26,10 +25,10 @@ export function NumberField({
   label,
   decrementLabel,
   incrementLabel,
-  unit,
   onValueChange,
   onValueCommitted,
 }: NumberFieldProps): JSX.Element {
+  const typed = useRef<number | null>(null)
   return (
     <BaseNumberField.Root
       className="number-field"
@@ -39,9 +38,11 @@ export function NumberField({
       step={step}
       disabled={disabled}
       onValueChange={(v) => {
+        typed.current = v
         if (v !== null) onValueChange(v)
       }}
       onValueCommitted={(v) => {
+        typed.current = null
         if (v !== null) onValueCommitted(v)
       }}
     >
@@ -56,6 +57,12 @@ export function NumberField({
         <BaseNumberField.Input
           className="input number-field__input"
           aria-label={label}
+          onKeyDown={(e) => {
+            const next = typed.current
+            if (e.key !== "Enter" || next === null) return
+            typed.current = null
+            onValueCommitted(Math.min(max ?? next, Math.max(min, next)))
+          }}
         />
         <BaseNumberField.Increment
           className="btn btn--ghost btn--icon number-field__step"
@@ -65,7 +72,6 @@ export function NumberField({
           <Icon name="plus" />
         </BaseNumberField.Increment>
       </BaseNumberField.Group>
-      {unit !== undefined && <span className="number-field__unit">{unit}</span>}
     </BaseNumberField.Root>
   )
 }

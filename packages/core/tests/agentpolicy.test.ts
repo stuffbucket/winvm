@@ -20,13 +20,17 @@ import {
   loadPolicy,
   macAccess,
   type Op,
+  type Policy,
+  parsePolicy,
   REQUIRES,
+  type Widening,
+  widenings,
 } from "../src/agentpolicy"
 import { parseArgs } from "../src/args"
 import { ACTIONS } from "../src/cua"
 import { EXTRA_TOOLS } from "../src/cuacmds"
 import { TOOLS } from "../src/mcp"
-import { settingsCmd, settingsPath } from "../src/settings"
+import { SETTING_DEFAULTS, settingsCmd, settingsPath } from "../src/settings"
 
 let dir = ""
 let env: Record<string, string> = {}
@@ -423,9 +427,22 @@ describe("winvm agents", () => {
       `--check=${JSON.stringify({ winvm: { cua: "full", folders: [{ path: "~/Downloads", ops: ["read"] }] }, instances: { test: {} } })}`,
     ])
     expect(ok.code).toBe(0)
-    expect(JSON.parse(ok.out)).toEqual({
-      winvm: { cua: "full", folders: [{ path: "~/Downloads", ops: ["read"] }] },
+    expect(JSON.parse(ok.out)).toMatchObject({
+      levels: LEVELS,
+      agents: {
+        winvm: {
+          cua: "full",
+          folders: [{ path: "~/Downloads", ops: ["read"] }],
+        },
+      },
+      error: null,
+      widens: [
+        { kind: "level", iface: "cua", scope: null, from: "off", to: "full" },
+        { kind: "folder", scope: null, path: "~/Downloads", op: "read" },
+      ],
     })
+    const narrower = cli([`--check=${JSON.stringify(null)}`])
+    expect(JSON.parse(narrower.out)).toMatchObject({ agents: null, widens: [] })
     const denied = cli([
       `--check=${JSON.stringify({ winvm: { folders: [{ path: "~/.ssh", ops: ["read"] }] } })}`,
     ])
@@ -438,6 +455,32 @@ describe("winvm agents", () => {
     ).toContain("only be allowed for every VM")
     expect(cli(["--check=nope"]).code).toBe(2)
     expect(readFileSync(settingsPath(env), "utf8")).toBe(before)
+  })
+
+  it("reads every layer with the VMs it names, or says why it can't", () => {
+    writeAgents({ instances: { test: { mcp: "observe" } } })
+    const read = cli(["--policy"])
+    expect(read.code).toBe(0)
+    const view = JSON.parse(read.out) as {
+      vms: { name: string; transfer: string }[]
+    }
+    expect(view).toMatchObject({
+      levels: LEVELS,
+      agents: { instances: { test: { mcp: "observe" } } },
+      error: null,
+      widens: [],
+    })
+    expect(view.vms).toContainEqual({
+      name: "test",
+      transfer: "~/winvm-transfer/test",
+    })
+    writeAgents({ winvm: { mcp: "everything" } })
+    const bad = JSON.parse(cli(["--policy"]).out) as {
+      agents: unknown
+      error: string
+    }
+    expect(bad.agents).toBeNull()
+    expect(bad.error).toContain("every agent is off")
   })
 
   it("isn't bypassed through winvm settings --section", () => {
@@ -517,4 +560,30 @@ describe("the policy fixtures the keeper shares", () => {
           })
         }
       })
+})
+
+interface WideningCase {
+  readonly name: string
+  readonly before: unknown
+  readonly after: unknown
+  readonly widens: readonly Widening[]
+}
+
+const fixture = (name: string): unknown =>
+  JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures", name), "utf8"))
+
+describe("the widening fixtures the app's Touch ID check shares", () => {
+  const policy = (raw: unknown): Policy => {
+    const p = parsePolicy(raw, env)
+    if (typeof p === "string") throw new Error(p)
+    return p
+  }
+  for (const c of fixture("agent-widening.json") as WideningCase[])
+    it(c.name, () => {
+      expect(widenings(policy(c.before), policy(c.after))).toEqual(c.widens)
+    })
+})
+
+it("keeps the settings defaults the app's notifications share", () => {
+  expect(fixture("settings-defaults.json")).toEqual(SETTING_DEFAULTS)
 })

@@ -10,6 +10,7 @@ mod fixture;
 mod keytap;
 mod liveresize;
 mod notifications;
+mod settings;
 mod sidecar;
 pub mod terminate;
 mod usage;

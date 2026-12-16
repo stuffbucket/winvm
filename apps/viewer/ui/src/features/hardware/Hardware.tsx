@@ -1,120 +1,97 @@
-import { type JSX, useEffect, useRef, useState } from "react"
+import type { JSX } from "react"
 
-import { NumberField } from "../../components/NumberField"
+import { NumberRow } from "../../components/settings/SettingRows"
+import {
+  ProblemRow,
+  SettingsGroup,
+  SettingsRow,
+} from "../../components/settings/SettingsLayout"
 import { t } from "../../i18n"
 import { formatGB } from "../usage/usage"
 import { formatMemory, fromGB, pendingRestart, toGB } from "./info"
 import type { MachineInfoView } from "./useMachineInfo"
 
-const SIZE_COMMIT_DELAY_MS = 500
-
 export function Hardware({
   view,
+  label,
 }: {
   readonly view: MachineInfoView
+  readonly label?: string
 }): JSX.Element {
   const info = view.info
-  const next = info?.hardware.next ?? null
-  const [cpus, setCpus] = useState(next?.cpus ?? 0)
-  const [gb, setGb] = useState(next === null ? 0 : toGB(next.memoryMiB))
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  const nextCpus = next?.cpus ?? null
-  const nextMemoryMiB = next?.memoryMiB ?? null
-  useEffect(() => {
-    if (nextCpus === null || nextMemoryMiB === null) return
-    setCpus(nextCpus)
-    setGb(toGB(nextMemoryMiB))
-  }, [nextCpus, nextMemoryMiB])
-
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current)
-    },
-    [],
-  )
-
-  if (info === null)
-    return view.error === null ? (
-      <p className="panel__note">{t("state.loading")}</p>
-    ) : (
-      <p className="action__error">{view.error}</p>
-    )
-
-  const { limits, running, diskBytes } = info.hardware
-  const commit = (size: { cpus: number; memoryMiB: number }): void => {
-    clearTimeout(timer.current)
-    const set = info.hardware.next
-    timer.current = setTimeout(() => {
-      if (size.cpus !== set.cpus || size.memoryMiB !== set.memoryMiB)
-        view.setSize(size)
-    }, SIZE_COMMIT_DELAY_MS)
-  }
-
-  return (
-    <div className="action">
-      <dl className="kv">
-        <div className="kv__row kv__row--center">
-          <dt>{t("hardware.cpus")}</dt>
-          <dd>
-            <NumberField
-              value={cpus}
-              min={limits.cpus.min}
-              max={limits.cpus.max}
-              disabled={view.working}
-              label={t("hardware.cpus")}
-              decrementLabel={t("hardware.fewer")}
-              incrementLabel={t("hardware.more")}
-              onValueChange={setCpus}
-              onValueCommitted={(v) => {
-                commit({ cpus: v, memoryMiB: fromGB(gb) })
-              }}
-            />
-          </dd>
-        </div>
-        <div className="kv__row kv__row--center">
-          <dt>{t("hardware.memory")}</dt>
-          <dd>
-            <NumberField
-              value={gb}
-              min={toGB(limits.memoryMiB.min)}
-              max={toGB(limits.memoryMiB.max)}
-              step={toGB(limits.memoryMiB.step)}
-              disabled={view.working}
-              label={t("hardware.memoryGB")}
-              decrementLabel={t("hardware.less")}
-              incrementLabel={t("hardware.more")}
-              unit={t("hardware.gb")}
-              onValueChange={setGb}
-              onValueCommitted={(v) => {
-                commit({ cpus, memoryMiB: fromGB(v) })
-              }}
-            />
-          </dd>
-        </div>
-        {diskBytes !== null && (
-          <div className="kv__row">
-            <dt>{t("hardware.disk")}</dt>
-            <dd>{formatGB(diskBytes)}</dd>
-          </div>
-        )}
-      </dl>
-
-      {running !== null && pendingRestart(info) && (
-        <p className="action__hint" role="status">
+  const running = info?.hardware.running ?? null
+  const footer = (
+    <>
+      {info !== null && running !== null && pendingRestart(info) && (
+        <p role="status">
           {t("hardware.pending", {
             cpus: running.cpus,
             memory: formatMemory(running.memoryMiB),
           })}
         </p>
       )}
-      <p className="action__hint">
-        {t("hardware.limits", {
-          cpus: limits.cpus.max,
-          memory: formatMemory(limits.memoryMiB.max),
-        })}
-      </p>
-      {view.error !== null && <p className="action__error">{view.error}</p>}
-    </div>
+      {info !== null && (
+        <p>
+          {t("hardware.limits", {
+            cpus: info.hardware.limits.cpus.max,
+            memory: formatMemory(info.hardware.limits.memoryMiB.max),
+          })}
+        </p>
+      )}
+      <p>{t("settings.hardwareHint")}</p>
+    </>
+  )
+  return (
+    <SettingsGroup label={label} footer={footer}>
+      {info === null ? (
+        <MachineInfoState view={view} />
+      ) : (
+        <>
+          <NumberRow
+            label={t("hardware.cpus")}
+            value={info.hardware.next.cpus}
+            min={info.hardware.limits.cpus.min}
+            max={info.hardware.limits.cpus.max}
+            write={(cpus) => view.setSize({ cpus })}
+          />
+          <NumberRow
+            label={t("hardware.memoryGB")}
+            value={toGB(info.hardware.next.memoryMiB)}
+            min={toGB(info.hardware.limits.memoryMiB.min)}
+            max={toGB(info.hardware.limits.memoryMiB.max)}
+            step={toGB(info.hardware.limits.memoryMiB.step)}
+            write={(gb) => view.setSize({ memoryMiB: fromGB(gb) })}
+          />
+          {info.hardware.diskBytes !== null && (
+            <SettingsRow
+              label={t("hardware.disk")}
+              control={
+                <span className="settings-value">
+                  {formatGB(info.hardware.diskBytes)}
+                </span>
+              }
+            />
+          )}
+        </>
+      )}
+    </SettingsGroup>
+  )
+}
+
+export function MachineInfoState({
+  view,
+}: {
+  readonly view: MachineInfoView
+}): JSX.Element {
+  return view.error === null ? (
+    <SettingsRow label={t("state.loading")} />
+  ) : (
+    <ProblemRow
+      problem={{
+        tone: "error",
+        message: t("hardware.readError"),
+        detail: view.error,
+      }}
+    />
   )
 }

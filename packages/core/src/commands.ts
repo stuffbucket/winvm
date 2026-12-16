@@ -1801,12 +1801,12 @@ export async function watchCmd(args: Args): Promise<number> {
 
 export function configCmd(args: Args): number {
   const name = instanceName(args)
+  if (readMeta(name) === null) {
+    console.error(`::error::no such instance "${name}"`)
+    return 1
+  }
   let sized: string | null = null
   if (args.positional.length > 0) {
-    if (readMeta(name) === null) {
-      console.error(`::error::no such instance "${name}"`)
-      return 1
-    }
     try {
       const parsed = args.positional
         .filter((a) => !machineinfo.isHardwareKey(a))
@@ -1822,6 +1822,10 @@ export function configCmd(args: Args): number {
     }
   }
   const eff = effectiveConfig(name)
+  if (args.flags.has("json")) {
+    console.log(JSON.stringify(eff))
+    return 0
+  }
   const set = readOverrides(name)
   console.log(`instance "${name}":`)
   for (const k of CONFIG_KEYS) {
@@ -1832,8 +1836,7 @@ export function configCmd(args: Args): number {
       : "(default)"
     console.log(`  ${k.padEnd(22)} ${show(eff[k]).padEnd(6)} ${note}`)
   }
-  if (readMeta(name) !== null)
-    for (const l of machineinfo.hardwareLines(name)) console.log(l)
+  for (const l of machineinfo.hardwareLines(name)) console.log(l)
   if (sized !== null) console.log(`\n${sized}`)
   return 0
 }

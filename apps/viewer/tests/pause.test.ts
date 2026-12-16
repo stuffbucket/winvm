@@ -1,13 +1,9 @@
 import { describe, expect, it } from "bun:test"
 
-import type { Output } from "../ui/src/backend"
 import { HeldSizes, keyVerdict } from "../ui/src/features/screen/held"
 import {
-  DEFAULT_SETTINGS,
-  loadSettings,
   parseSettings,
-  pauseOverlayArgs,
-  savePauseOverlay,
+  settingArgs,
 } from "../ui/src/features/settings/settings"
 import { pauseMenu } from "../ui/src/features/winvm/pauseMenu"
 import {
@@ -382,66 +378,25 @@ describe("the Pause button's menu", () => {
 })
 
 describe("the overlay setting", () => {
-  const ok = (stdout: string): Output => ({ code: 0, stdout, stderr: "" })
-
-  it("reads winvm settings, defaulting to on", () => {
-    expect(parseSettings('{"viewer.pauseOverlay":false}')).toEqual({
-      pauseOverlay: false,
-    })
-    expect(parseSettings('{"viewer.pauseOverlay":true,"other":1}')).toEqual({
-      pauseOverlay: true,
-    })
-    expect(parseSettings("{}")).toEqual(DEFAULT_SETTINGS)
-    expect(parseSettings("not json")).toEqual(DEFAULT_SETTINGS)
-    expect(parseSettings('{"viewer.pauseOverlay":"no"}')).toEqual(
-      DEFAULT_SETTINGS,
-    )
+  it("is read whole from winvm settings --json, or not at all", () => {
+    const all = {
+      "viewer.pauseOverlay": false,
+      "notifications.agentAccess": true,
+      "notifications.updates": true,
+    }
+    expect(parseSettings(JSON.stringify({ ...all, other: 1 }))).toEqual(all)
+    expect(parseSettings("{}")).toBeNull()
+    expect(parseSettings("not json")).toBeNull()
+    expect(
+      parseSettings(JSON.stringify({ ...all, "viewer.pauseOverlay": "no" })),
+    ).toBeNull()
   })
 
-  it("is loaded with winvm settings --json, and survives winvm failing", async () => {
-    const asked: string[][] = []
-    const run = (...a: string[]): Promise<Output> => {
-      asked.push(a)
-      return Promise.resolve(ok('{"viewer.pauseOverlay":false}'))
-    }
-    expect(await loadSettings(run)).toEqual({ pauseOverlay: false })
-    expect(asked).toEqual([["settings", "--json"]])
-    expect(
-      await loadSettings(() =>
-        Promise.resolve({ code: 1, stdout: "", stderr: "no" }),
-      ),
-    ).toEqual(DEFAULT_SETTINGS)
-    expect(
-      await loadSettings(() => {
-        return Promise.reject(new Error("not in the app"))
-      }),
-    ).toEqual(DEFAULT_SETTINGS)
-  })
-
-  it("is stored with winvm settings viewer.pauseOverlay=…, and says why it wasn't", async () => {
-    let stored = "{}"
-    const run = (...a: string[]): Promise<Output> => {
-      if (a[1] === "--json") return Promise.resolve(ok(stored))
-      const [k, v] = (a[1] ?? "").split("=")
-      stored = JSON.stringify({
-        ...(JSON.parse(stored) as object),
-        [k ?? ""]: v === "true",
-      })
-      return Promise.resolve(ok(""))
-    }
-    expect(pauseOverlayArgs(false)).toEqual([
+  it("is stored with winvm settings viewer.pauseOverlay=… --json", () => {
+    expect(settingArgs("viewer.pauseOverlay", false)).toEqual([
       "settings",
       "viewer.pauseOverlay=false",
+      "--json",
     ])
-    expect(await savePauseOverlay(run, false)).toBeNull()
-    expect(await loadSettings(run)).toEqual({ pauseOverlay: false })
-    expect(await savePauseOverlay(run, true)).toBeNull()
-    expect(await loadSettings(run)).toEqual({ pauseOverlay: true })
-    expect(
-      await savePauseOverlay(
-        () => Promise.resolve({ code: 2, stdout: "", stderr: "read-only\n" }),
-        true,
-      ),
-    ).toBe("read-only")
   })
 })

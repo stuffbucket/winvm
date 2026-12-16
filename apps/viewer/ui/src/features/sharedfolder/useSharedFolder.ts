@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { homeDir, pickFolder, winvm } from "../../backend"
+import { cliError, cliWarning, homeDir, pickFolder, winvm } from "../../backend"
 import { t } from "../../i18n"
 import type { Phase, SharedFolderStatus } from "../../model"
 import { parseSharedFolder, RESTORED_BUSY } from "../../model"
-import {
-  clearArgs,
-  cliError,
-  cliWarning,
-  installArgs,
-  setArgs,
-  statusArgs,
-} from "./folder"
+import { clearArgs, installArgs, setArgs, statusArgs } from "./folder"
 
 type SharedFolderWork = "set" | "clear" | "install"
 

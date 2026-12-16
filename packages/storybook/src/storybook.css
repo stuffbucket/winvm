@@ -25,6 +25,14 @@ body {
   max-width: var(--content-max);
 }
 
+.sb-settings {
+  max-width: calc(var(--content-max) * 1.1);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  background: var(--surface-card);
+  border: var(--border-width-hairline) solid var(--border-subtle);
+  border-radius: var(--radius-card);
+}
+
 .sb-row {
   display: flex;
   flex-wrap: wrap;

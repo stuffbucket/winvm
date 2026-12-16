@@ -51,6 +51,12 @@ impl Kind {
             Self::Updates => "notifications.updates",
         }
     }
+
+    const fn default_on(self) -> bool {
+        match self {
+            Self::AgentAccess | Self::Updates => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -281,11 +287,7 @@ fn notices_dir() -> Option<PathBuf> {
 }
 
 fn enabled(kind: Kind) -> bool {
-    crate::agentaccess::config_dir(|k| std::env::var(k).ok())
-        .and_then(|d| crate::agentaccess::read_all(&d.join("settings.json")))
-        .ok()
-        .and_then(|all| all.get(kind.setting()).and_then(Value::as_bool))
-        .unwrap_or(true)
+    crate::settings::flag(kind.setting()).unwrap_or(kind.default_on())
 }
 
 type Asked = Option<Result<Permission, String>>;
@@ -548,6 +550,22 @@ mod tests {
             authorization,
             alerts,
             alert_style: style,
+        }
+    }
+
+    #[test]
+    fn each_kind_starts_the_way_the_cli_says() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../packages/core/tests/fixtures/settings-defaults.json");
+        let defaults: Value =
+            serde_json::from_str(&std::fs::read_to_string(file).expect("fixture")).unwrap();
+        for kind in [Kind::AgentAccess, Kind::Updates] {
+            assert_eq!(
+                defaults[kind.setting()].as_bool(),
+                Some(kind.default_on()),
+                "{}",
+                kind.setting()
+            );
         }
     }
 
