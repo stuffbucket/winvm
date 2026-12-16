@@ -1,3 +1,4 @@
+import "./preload"
 import { afterEach, describe, expect, it } from "bun:test"
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"

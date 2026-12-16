@@ -1,3 +1,4 @@
+import "./preload"
 import {
   afterEach,
   beforeEach,
