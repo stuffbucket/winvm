@@ -6,13 +6,13 @@ import { Icon } from "./Icon"
 export interface NumberFieldProps {
   readonly value: number
   readonly min: number
-  readonly max: number
+  readonly max?: number | undefined
   readonly step?: number
   readonly disabled?: boolean
   readonly label: string
   readonly decrementLabel: string
   readonly incrementLabel: string
-  readonly unit?: string
+  readonly unit?: string | undefined
   onValueChange: (value: number) => void
   onValueCommitted: (value: number) => void
 }
