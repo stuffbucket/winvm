@@ -192,7 +192,9 @@ export class FakeSettings {
   install(): void {
     const invoke = (cmd: string, a: Record<string, unknown> = {}) => {
       if (cmd === "winvm")
-        return Promise.resolve(this.winvm((a.args as string[] | undefined) ?? []))
+        return Promise.resolve(
+          this.winvm((a.args as string[] | undefined) ?? []),
+        )
       if (cmd === "agents_apply")
         return this.apply(a.agents, (a.change as string | null) ?? null)
       if (cmd === "home_dir") return Promise.resolve(HOME)

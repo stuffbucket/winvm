@@ -363,6 +363,17 @@
     ])
   }
 
+  const vmNames = () =>
+    firstRun
+      ? []
+      : [
+          status.name,
+          ...(query.get("machines") ?? "")
+            .split(",")
+            .filter(Boolean)
+            .map((m) => m.split(":")[0]),
+        ]
+
   async function run(args) {
     const [verb, ...rest] = args
     if (verb === "status") {
@@ -414,6 +425,13 @@
         },
       })
     if (verb === "config") {
+      const target = rest[rest.indexOf("-i") + 1]
+      if (!vmNames().includes(target))
+        return {
+          code: 1,
+          stdout: "",
+          stderr: `::error::no such instance "${target}"\n`,
+        }
       for (const arg of rest) {
         const [key, value] = arg.split("=")
         if (Object.hasOwn(policy, key))
@@ -450,15 +468,7 @@
           stderr:
             "::error::agents.winvm.folders[0].path ~/.ssh: winvm's own files and keys are always off-limits\n",
         }
-      const names = firstRun
-        ? []
-        : [
-            status.name,
-            ...(query.get("machines") ?? "")
-              .split(",")
-              .filter(Boolean)
-              .map((m) => m.split(":")[0]),
-          ]
+      const names = vmNames()
       return out({
         levels: AGENT_LEVELS,
         agents: next,

@@ -36,159 +36,258 @@ const check = (ok, message) => {
   console.log(`${ok ? "ok" : "FAIL"} ${message}`)
   if (!ok) failed = true
 }
+const SIZES = {
+  small: { width: 720, height: 480 },
+  large: { width: 1280, height: 900 },
+}
+const FOLDERS = encodeURIComponent(
+  JSON.stringify({
+    winvm: { folders: [{ path: "~/Downloads", ops: ["read"] }] },
+  }),
+)
+
+async function open(scheme, size, query) {
+  const page = await browser.newPage({
+    viewport: SIZES[size],
+    colorScheme: scheme,
+    deviceScaleFactor: 2,
+  })
+  page.on("pageerror", (e) => {
+    console.error(e)
+    failed = true
+  })
+  await page.addInitScript({ path: join(VIEWER, "tests/render/fake-tauri.js") })
+  await page.goto(
+    `http://127.0.0.1:${server.address().port}/index.html?${query}`,
+  )
+  return page
+}
+
+async function settingsFromMenu(page) {
+  await page.waitForFunction(() => window.__menuEnabled !== undefined)
+  await page.evaluate(() => window.__fakeMenu("settings"))
+  await page.waitForSelector(".settings-dialog[open]")
+}
+
+const tab = (page, name) => page.getByRole("tab", { name, exact: true })
+const selectedTab = (page) =>
+  page.locator('[role="tab"][aria-selected="true"]').textContent()
+const shot = async (page, name) => {
+  const panels = await page.locator('[role="tabpanel"]:visible').count()
+  check(panels === 1, `${name}: one tab shows at a time`)
+  await page.screenshot({
+    path: join(OUT, `${name}.png`),
+    animations: "disabled",
+  })
+}
+
 try {
   for (const scheme of ["light", "dark"]) {
-    const page = await browser.newPage({
-      viewport: { width: 1000, height: 800 },
-      colorScheme: scheme,
-      deviceScaleFactor: 2,
-    })
-    page.on("pageerror", (e) => {
-      console.error(e)
-      failed = true
-    })
-    await page.addInitScript({
-      path: join(VIEWER, "tests/render/fake-tauri.js"),
-    })
-    await page.goto(
-      `http://127.0.0.1:${server.address().port}/index.html?state=running&machines=test-build:stopped&agents=${encodeURIComponent(JSON.stringify({ winvm: { folders: [{ path: "~/Downloads", ops: ["read"] }] } }))}`,
-    )
-    await page.waitForSelector(".machine-picker")
-    await page.waitForFunction(
-      () => window.__menuEnabled?.["vm-sleep"] === true,
-    )
-    await page.evaluate(() => window.__fakeMenu("settings"))
-    await page.waitForSelector(".settings-dialog[open]")
-    await page
-      .getByLabel("Idle minutes before saving", { exact: true })
-      .waitFor()
-    check(
-      await page.evaluate(() => window.__menuEnabled?.["vm-stop"] === false),
-      `${scheme}: native power is disabled while Settings is modal`,
-    )
-    await page
-      .getByLabel("Idle minutes before saving", { exact: true })
-      .fill("15")
-    await page.getByLabel("Automatic saves to keep", { exact: true }).fill("5")
-    await page.getByRole("button", { name: "Apply Policy" }).click()
-    await page.waitForFunction(() => window.__policyWrites?.length === 1)
-    const writes = await page.evaluate(() => window.__policyWrites)
-    check(
-      JSON.stringify(writes) ===
-        JSON.stringify([["autosave.idleMinutes=15", "autosave.keep=5"]]),
-      `${scheme}: applies only two changed settings`,
-    )
-    await page.screenshot({ path: join(OUT, `${scheme}-policy.png`) })
-    await page.getByText("Processors, memory and disk", { exact: true }).click()
-    await page.getByLabel("Processors", { exact: true }).waitFor()
-    await page.screenshot({ path: join(OUT, `${scheme}-hardware.png`) })
-    const bounds = await page.locator(".settings-dialog").boundingBox()
-    check(
-      bounds.x >= 0 && bounds.y >= 0 && bounds.y + bounds.height <= 801,
-      `${scheme}: Settings fits the window`,
-    )
-    await page.setViewportSize({ width: 1000, height: 1600 })
-    const agents = page.locator(".agents")
-    await agents.getByText("Every VM", { exact: true }).waitFor()
-    check(
-      await agents
-        .locator("select")
-        .evaluateAll((all) =>
-          all.every((s) => s.value === "off" || s.value === "inherit"),
-        ),
-      `${scheme}: every VM starts off`,
-    )
-    await agents.scrollIntoViewIfNeeded()
-    await page.screenshot({ path: join(OUT, `${scheme}-agents-off.png`) })
-    const applied = (n) =>
-      page.waitForFunction((k) => window.__agentApplies?.length === k, n)
-    await page
-      .getByLabel("MCP tools access for canvas-test", { exact: true })
-      .selectOption("interact")
-    await applied(1)
-    await page.getByLabel("MCP tools", { exact: true }).selectOption("observe")
-    await applied(2)
-    await agents.getByLabel("Write", { exact: true }).check()
-    await applied(3)
-    await page
-      .getByLabel("cua access for test-build", { exact: true })
-      .selectOption("off")
-    await applied(4)
-    const changes = await page.evaluate(() =>
-      window.__agentApplies.map((a) => a.change),
-    )
-    check(
-      changes.slice(0, 3).every((c) => c?.startsWith("change winvm")) &&
-        changes[3] === null,
-      `${scheme}: widening asks to confirm, narrowing doesn't`,
-    )
-    await agents.scrollIntoViewIfNeeded()
-    await page.screenshot({ path: join(OUT, `${scheme}-agents.png`) })
-    await page.setViewportSize({ width: 1000, height: 800 })
-    await page.getByRole("button", { name: "Done", exact: true }).click()
-    await page.waitForSelector(".settings-dialog", { state: "detached" })
-    await page.waitForFunction(
-      () => window.__menuEnabled?.["vm-sleep"] === true,
-    )
-    await page.evaluate(() => window.__fakeMenu("view-details"))
-    await page.waitForSelector(".panel")
-    check(
-      (await page.locator(".panel").count()) === 1,
-      `${scheme}: native View action opens Details`,
-    )
-    await page.close()
-    for (const notify of ["not-asked", "denied", "unavailable"]) {
-      const shot = await browser.newPage({
-        viewport: { width: 1000, height: 1600 },
-        colorScheme: scheme,
-        deviceScaleFactor: 2,
-      })
-      shot.on("pageerror", (e) => {
-        console.error(e)
-        failed = true
-      })
-      await shot.addInitScript({
-        path: join(VIEWER, "tests/render/fake-tauri.js"),
-      })
-      await shot.goto(
-        `http://127.0.0.1:${server.address().port}/index.html?state=running&machines=test-build:stopped&notify=${notify}&notifyTarget=settings/notifications`,
+    for (const size of ["small", "large"]) {
+      const at = `${scheme}-${size}`
+      const page = await open(
+        scheme,
+        size,
+        `state=running&machines=test-build:stopped&agents=${FOLDERS}`,
       )
-      const section = shot.locator(".notifications")
-      await section.waitFor()
-      await shot.waitForSelector(".settings-dialog[open]")
-      await section
-        .getByRole("status")
-        .filter({ hasNotText: "Checking" })
+      await page.waitForSelector(".machine-picker")
+      await page.waitForFunction(
+        () => window.__menuEnabled?.["vm-sleep"] === true,
+      )
+      await settingsFromMenu(page)
+      await page
+        .getByLabel("Idle minutes before saving", { exact: true })
         .waitFor()
       check(
-        (await section.getByRole("button").count()) ===
-          (notify === "unavailable" ? 0 : 1),
-        `${scheme}: ${notify} offers its one fix`,
+        (await selectedTab(page)) === "VM",
+        `${at}: Settings from a VM opens its VM tab`,
       )
-      await section.scrollIntoViewIfNeeded()
-      await shot.screenshot({
-        path: join(OUT, `${scheme}-notifications-${notify}.png`),
+      check(
+        await page.evaluate(() => window.__menuEnabled?.["vm-stop"] === false),
+        `${at}: native power is disabled while Settings is modal`,
+      )
+      const bounds = await page.locator(".settings-dialog").boundingBox()
+      check(
+        bounds.x >= 0 &&
+          bounds.y >= 0 &&
+          bounds.x + bounds.width <= SIZES[size].width + 1 &&
+          bounds.y + bounds.height <= SIZES[size].height + 1,
+        `${at}: Settings fits the window`,
+      )
+      await shot(page, `${at}-vm`)
+
+      await page
+        .getByRole("switch", { name: "Save when Windows is idle", exact: true })
+        .click()
+      await page.waitForFunction(() =>
+        window.__policyWrites?.some((w) =>
+          w.includes("autosave.enabled=false"),
+        ),
+      )
+      await page.getByText("Saved", { exact: true }).first().waitFor()
+      check(
+        await page
+          .getByLabel("Idle minutes before saving", { exact: true })
+          .isDisabled(),
+        `${at}: turning saves off disables their timing`,
+      )
+      await shot(page, `${at}-vm-saved`)
+      await page
+        .getByRole("switch", { name: "Save when Windows is idle", exact: true })
+        .click()
+      await page.waitForFunction(() =>
+        window.__policyWrites?.some((w) => w.includes("autosave.enabled=true")),
+      )
+      const minutes = page.getByLabel("Idle minutes before saving", {
+        exact: true,
       })
-      if (notify === "not-asked") {
-        await section
-          .getByRole("button", { name: "Allow Notifications…", exact: true })
-          .click()
-        await section
-          .getByText("winvm can show notifications.", { exact: true })
-          .waitFor()
-        await section.getByLabel("Updates", { exact: true }).uncheck()
-        await shot.waitForFunction(() =>
-          window.__settingWrites?.includes("notifications.updates=false"),
-        )
-        check(
-          (await shot.evaluate(() => window.__notifyAllows)) === 1,
-          `${scheme}: Allow asks macOS once`,
-        )
-        await shot.screenshot({
-          path: join(OUT, `${scheme}-notifications-allowed.png`),
+      await minutes.fill("15")
+      await minutes.press("Enter")
+      await page.waitForFunction(() =>
+        window.__policyWrites?.some((w) =>
+          w.includes("autosave.idleMinutes=15"),
+        ),
+      )
+      check(
+        (await page.evaluate(() => window.__policyWrites)).every(
+          (w) => w.length === 1,
+        ),
+        `${at}: each VM change is written alone, as it is made`,
+      )
+      await page
+        .getByText("Hardware", { exact: true })
+        .first()
+        .scrollIntoViewIfNeeded()
+      await page.getByLabel("Processors", { exact: true }).waitFor()
+      await shot(page, `${at}-vm-hardware`)
+      await page
+        .getByText("Devices and Windows sign-in", { exact: true })
+        .scrollIntoViewIfNeeded()
+      await shot(page, `${at}-vm-network`)
+
+      await tab(page, "General").click()
+      await page
+        .getByRole("switch", {
+          name: "Show an overlay while Windows is paused",
+          exact: true,
         })
+        .waitFor()
+      await shot(page, `${at}-general`)
+
+      await tab(page, "AI Agents").click()
+      const levels = page.getByRole("group", { name: "MCP tools", exact: true })
+      await levels.waitFor()
+      check(
+        (await levels
+          .getByRole("button", { name: "Off", exact: true })
+          .getAttribute("aria-pressed")) === "true",
+        `${at}: agents start off`,
+      )
+      await shot(page, `${at}-agents`)
+      const applied = (n) =>
+        page.waitForFunction((k) => window.__agentApplies?.length === k, n)
+      await levels.getByRole("button", { name: "Observe", exact: true }).click()
+      await applied(1)
+      await page.getByText("Saved", { exact: true }).first().waitFor()
+      await levels.getByRole("button", { name: "Off", exact: true }).click()
+      await applied(2)
+      const changes = await page.evaluate(() =>
+        window.__agentApplies.map((a) => a.change),
+      )
+      check(
+        typeof changes[0] === "string" &&
+          changes[0].includes("Observe") &&
+          changes[1] === null,
+        `${at}: widening names the change for Touch ID, narrowing doesn't ask`,
+      )
+      await page
+        .getByText("Other Mac folders", { exact: true })
+        .scrollIntoViewIfNeeded()
+      await shot(page, `${at}-agents-folders`)
+
+      await page.getByRole("button", { name: "Done", exact: true }).click()
+      await page.waitForSelector(".settings-dialog", { state: "detached" })
+      await page.close()
+
+      for (const touchid of ["hold", "cancel"]) {
+        const p = await open(scheme, size, `state=running&touchid=${touchid}`)
+        await settingsFromMenu(p)
+        await tab(p, "AI Agents").click()
+        const g = p.getByRole("group", { name: "MCP tools", exact: true })
+        await g.getByRole("button", { name: "Interact", exact: true }).click()
+        if (touchid === "hold") {
+          await p.getByText("Waiting for Touch ID…", { exact: true }).waitFor()
+          check(
+            (await g
+              .getByRole("button", { name: "Interact", exact: true })
+              .getAttribute("aria-pressed")) === "true",
+            `${at}: the change shows while Touch ID is pending`,
+          )
+        } else {
+          await p
+            .getByText("Not changed — Touch ID was cancelled", { exact: true })
+            .waitFor()
+          check(
+            (await g
+              .getByRole("button", { name: "Off", exact: true })
+              .getAttribute("aria-pressed")) === "true",
+            `${at}: a cancelled Touch ID goes back to Off`,
+          )
+        }
+        await shot(p, `${at}-agents-touchid-${touchid}`)
+        await p.close()
       }
-      await shot.close()
+
+      for (const notify of ["not-asked", "denied", "unavailable"]) {
+        const p = await open(
+          scheme,
+          size,
+          `state=running&notify=${notify}&notifyTarget=settings/notifications`,
+        )
+        await p.waitForSelector(".settings-dialog[open]")
+        check(
+          (await selectedTab(p)) === "Notifications",
+          `${at}: a notification click opens the Notifications tab`,
+        )
+        const permission = p.locator(".settings-group").first()
+        await permission
+          .getByRole("status")
+          .filter({ hasNotText: "Checking" })
+          .first()
+          .waitFor()
+        check(
+          (await permission.getByRole("button").count()) ===
+            (notify === "unavailable" ? 0 : 1),
+          `${at}: ${notify} offers its one fix`,
+        )
+        await shot(p, `${at}-notifications-${notify}`)
+        if (notify === "not-asked") {
+          await permission
+            .getByRole("button", { name: "Allow Notifications…", exact: true })
+            .click()
+          await p.getByRole("switch", { name: "Updates", exact: true }).click()
+          await p.waitForFunction(() =>
+            window.__settingWrites?.includes("notifications.updates=false"),
+          )
+          check(
+            (await p.evaluate(() => window.__notifyAllows)) === 1,
+            `${at}: Allow asks macOS once`,
+          )
+          await shot(p, `${at}-notifications-allowed`)
+        }
+        await p.close()
+      }
+
+      const none = await open(scheme, size, "firstRun=1")
+      await settingsFromMenu(none)
+      await tab(none, "VM").click()
+      await none.getByText("No VMs yet", { exact: true }).waitFor()
+      check(
+        (await none.getByRole("tab").count()) === 4,
+        `${at}: Settings has its four tabs with no VMs`,
+      )
+      await shot(none, `${at}-vm-none`)
+      await none.close()
     }
   }
 } finally {
