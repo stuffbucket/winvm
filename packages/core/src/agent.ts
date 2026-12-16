@@ -207,17 +207,25 @@ export class AgentClient {
     return new Uint8Array(await r.arrayBuffer())
   }
 
-  async getFile(
+  async download(
     guestPath: string,
-    hostPath: string,
     timeoutMs = 600_000,
-  ): Promise<number> {
+  ): Promise<ReadableStream<Uint8Array>> {
     const r = await this.req(
       "GET",
       `/file?path=${encodeURIComponent(guestPath)}`,
       undefined,
       timeoutMs,
     )
+    return r.body ?? new ReadableStream<Uint8Array>()
+  }
+
+  async getFile(
+    guestPath: string,
+    hostPath: string,
+    timeoutMs = 600_000,
+  ): Promise<number> {
+    const body = await this.download(guestPath, timeoutMs)
     const parent = dirname(hostPath)
     const temp = join(parent, `.winvm-${randomBytes(12).toString("hex")}.part`)
     let n = 0
@@ -225,8 +233,6 @@ export class AgentClient {
     try {
       await mkdir(parent, { recursive: true })
       out = createWriteStream(temp, { flags: "wx" })
-      const body: ReadableStream<Uint8Array> =
-        r.body ?? new ReadableStream<Uint8Array>()
       await pipeline(async function* () {
         for await (const chunk of body) {
           n += chunk.length
@@ -242,7 +248,7 @@ export class AgentClient {
         out.destroy()
         await new Promise<void>((done) => out?.once("close", done))
       }
-      await r.body?.cancel().catch(() => undefined)
+      await body.cancel().catch(() => undefined)
       await rm(temp, { force: true })
     }
   }
