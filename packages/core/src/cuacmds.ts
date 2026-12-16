@@ -176,6 +176,21 @@ const text = (t: string, isError = false): Result => ({
   ms: {},
 })
 
+const located = (
+  lines: readonly string[],
+  d: { readonly native: Size; readonly size: Size; readonly changed: boolean },
+): Result =>
+  text(
+    [
+      ...lines,
+      ...(d.changed
+        ? [
+            `(the screen changed size to ${String(d.native.width)}x${String(d.native.height)}; screenshots are now ${String(d.size.width)}x${String(d.size.height)} and these coordinates use them. Take a screenshot before clicking by pixels.)`,
+          ]
+        : []),
+    ].join("\n"),
+  )
+
 export class Extras {
   private ui: Ui | null = null
   private readonly name: string
@@ -190,8 +205,7 @@ export class Extras {
     return this.ui
   }
 
-  private async describe(e: Element): Promise<string> {
-    const { scale } = await this.computer.display()
+  private describe(e: Element, scale: number): string {
     let where = "no bounds"
     if (e.bounds !== null) {
       const [x, y, w, h] = e.bounds
@@ -252,16 +266,17 @@ export class Extras {
             10,
           )
           if (found.length === 0) return text("no matching element")
-          return text(
-            (
-              await Promise.all(found.map(async (e) => await this.describe(e)))
-            ).join("\n"),
+          const d = await this.computer.rebase()
+          return located(
+            found.map((e) => this.describe(e, d.scale)),
+            d,
           )
         }
         const b = input.button
         const button = b === "right" || b === "double" ? b : "left"
         const acted = await ui.click(sel, { timeoutMs: 5000, button })
-        return text(`clicked ${await this.describe(acted.element)}`)
+        const d = await this.computer.rebase()
+        return located([`clicked ${this.describe(acted.element, d.scale)}`], d)
       }
       case "ocr_find": {
         const needle = input.text
@@ -271,21 +286,19 @@ export class Extras {
           typeof input.wait === "number"
             ? Math.min(Math.max(input.wait, 0), 30)
             : 0
-        const { scale } = await this.computer.display()
         const { last } = await ocr.findOnScreen(this.computer.p, needle, {
           waitMs: wait * 1000,
         })
+        const d = await this.computer.rebase(last)
         if (last.boxes.length === 0)
-          return text(`"${needle}" is not on the screen`)
-        return text(
-          last.boxes
-            .slice(0, 10)
-            .map((b) => {
-              const c = ocr.centre(b)
-              const m = toModel(c.x, c.y, scale)
-              return `${JSON.stringify(b.text)} centre [${String(m.x)}, ${String(m.y)}] ${(b.confidence * 100).toFixed(0)}%`
-            })
-            .join("\n"),
+          return located([`"${needle}" is not on the screen`], d)
+        return located(
+          last.boxes.slice(0, 10).map((b) => {
+            const c = ocr.centre(b)
+            const m = toModel(c.x, c.y, d.scale)
+            return `${JSON.stringify(b.text)} centre [${String(m.x)}, ${String(m.y)}] ${(b.confidence * 100).toFixed(0)}%`
+          }),
+          d,
         )
       }
       default:
@@ -327,6 +340,13 @@ const wire = (r: Result): Record<string, unknown> => ({
   ms: r.ms,
 })
 
+export function listen(
+  port: number,
+  fetch: (req: Request) => Promise<Response>,
+): ReturnType<typeof Bun.serve> {
+  return Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, fetch })
+}
+
 export async function serve(args: Args): Promise<number> {
   const box = parseSize(args.flags.get("size"))
   if (box === null) {
@@ -349,58 +369,54 @@ export async function serve(args: Args): Promise<number> {
   const one = serializer()
   const token = randomBytes(24).toString("base64url")
 
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port,
-    fetch: async (req): Promise<Response> => {
-      if (!authorized(req.headers.get("authorization"), token))
-        return json({ error: "unauthorized" }, 401)
-      const path = new URL(req.url).pathname
-      try {
-        if (req.method === "GET" && path === "/v1/info") {
-          const d = await one(async () => await computer.display())
-          return json({
-            instance: r.name,
-            native: d.native,
-            scale: d.scale,
-            size: d.size,
-            actions: ACTIONS,
-            tool: { type: "computer_toolset_20260801" },
-            legacy_tool: {
-              type: "computer_20251124",
-              name: "computer",
-              display_width_px: d.size.width,
-              display_height_px: d.size.height,
-            },
-          })
-        }
-        if (req.method === "GET" && path === "/v1/extra")
-          return json({ tools: EXTRA_TOOLS })
-        if (
-          req.method === "POST" &&
-          (path === "/v1/computer" || path === "/v1/extra")
-        ) {
-          const body = await req.json().catch(() => null)
-          if (body === null || typeof body !== "object" || Array.isArray(body))
-            return json({ error: "body must be a JSON object" }, 400)
-          const b = body as Record<string, unknown>
-          const result =
-            path === "/v1/computer"
-              ? await one(async () => await computer.run(b))
-              : await one(async () => {
-                  const { action, ...rest } = b
-                  return await extras.run(
-                    typeof action === "string" ? action : "",
-                    rest,
-                  )
-                })
-          return json(wire(result))
-        }
-        return json({ error: "not found" }, 404)
-      } catch (error) {
-        return json({ error: errMsg(error) }, 500)
+  const server = listen(port, async (req): Promise<Response> => {
+    if (!authorized(req.headers.get("authorization"), token))
+      return json({ error: "unauthorized" }, 401)
+    const path = new URL(req.url).pathname
+    try {
+      if (req.method === "GET" && path === "/v1/info") {
+        const d = await one(async () => await computer.display())
+        return json({
+          instance: r.name,
+          native: d.native,
+          scale: d.scale,
+          size: d.size,
+          actions: ACTIONS,
+          tool: { type: "computer_toolset_20260801" },
+          legacy_tool: {
+            type: "computer_20251124",
+            name: "computer",
+            display_width_px: d.size.width,
+            display_height_px: d.size.height,
+          },
+        })
       }
-    },
+      if (req.method === "GET" && path === "/v1/extra")
+        return json({ tools: EXTRA_TOOLS })
+      if (
+        req.method === "POST" &&
+        (path === "/v1/computer" || path === "/v1/extra")
+      ) {
+        const body = await req.json().catch(() => null)
+        if (body === null || typeof body !== "object" || Array.isArray(body))
+          return json({ error: "body must be a JSON object" }, 400)
+        const b = body as Record<string, unknown>
+        const result =
+          path === "/v1/computer"
+            ? await one(async () => await computer.run(b))
+            : await one(async () => {
+                const { action, ...rest } = b
+                return await extras.run(
+                  typeof action === "string" ? action : "",
+                  rest,
+                )
+              })
+        return json(wire(result))
+      }
+      return json({ error: "not found" }, 404)
+    } catch (error) {
+      return json({ error: errMsg(error) }, 500)
+    }
   })
 
   const statePath = resolve(r.p.dir, "cua.json")

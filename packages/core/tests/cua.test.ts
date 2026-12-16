@@ -1,8 +1,13 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { resolve } from "node:path"
 import { inflateSync } from "node:zlib"
-import type { Rgb } from "../src/cua"
+import type { Result, Rgb } from "../src/cua"
 import {
   ACTIONS,
+  ActionError,
+  Computer,
   crop,
   DEFAULT_BOX,
   encodePng,
@@ -22,11 +27,18 @@ import {
 import {
   authorized,
   EXTRA_TOOLS,
+  Extras,
+  listen,
   parseSize,
   selectorFrom,
   systemPrompt,
 } from "../src/cuacmds"
-import { pngSize } from "../src/input"
+import { pngSize, scaleAxis } from "../src/input"
+import * as ocr from "../src/ocr"
+import type { Paths } from "../src/paths"
+import type { Element, Ui } from "../src/ui"
+import * as ui from "../src/ui"
+import { FakeQmp } from "./fakes/qmp"
 
 describe("scaling", () => {
   it("leaves a screen that fits alone", () => {
@@ -55,14 +67,50 @@ describe("scaling", () => {
     })
   })
 
-  it("maps model coordinates back to framebuffer pixels and clamps", () => {
+  it("maps model coordinates back to framebuffer pixels", () => {
     const native = { width: 1920, height: 1080 }
     const s = 2 / 3
     expect(toNative(640, 360, s, native)).toEqual({ x: 960, y: 540 })
     expect(toNative(0, 0, s, native)).toEqual({ x: 0, y: 0 })
     expect(toNative(1279, 719, s, native)).toEqual({ x: 1919, y: 1079 })
-    expect(toNative(5000, -3, s, native)).toEqual({ x: 1919, y: 0 })
     expect(toModel(960, 540, s)).toEqual({ x: 640, y: 360 })
+  })
+
+  it("takes the edge pixel, or one past it, as the edge", () => {
+    const native = { width: 1920, height: 1080 }
+    const s = 2 / 3
+    expect(toNative(1280, 720, s, native)).toEqual({ x: 1919, y: 1079 })
+    expect(toNative(1279.8, 719.8, s, native)).toEqual({ x: 1919, y: 1079 })
+    expect(toNative(1280.4, 0, s, native)).toEqual({ x: 1919, y: 0 })
+    expect(toNative(-0.4, -0.5, s, native)).toEqual({ x: 0, y: 0 })
+    expect(toNative(800, 600, 1, { width: 800, height: 600 })).toEqual({
+      x: 799,
+      y: 599,
+    })
+  })
+
+  it("refuses a point off the screenshot, giving the valid range", () => {
+    const native = { width: 1920, height: 1080 }
+    const s = 2 / 3
+    const off = (x: number, y: number): string => {
+      try {
+        toNative(x, y, s, native)
+      } catch (error) {
+        expect(error).toBeInstanceOf(ActionError)
+        return (error as Error).message
+      }
+      throw new Error(`${String(x)},${String(y)} was accepted`)
+    }
+    expect(off(2000, 50)).toBe(
+      "2000,50 is off the 1280x720 screenshot: x must be 0 to 1279 and y 0 to 719, in the latest screenshot's pixels. Screenshots show the 1920x1080 screen at 67%, so don't use the screen's own pixels or a zoomed image's. Nothing was sent.",
+    )
+    off(1280.5, 0)
+    off(0, 721)
+    off(-0.6, 0)
+    off(5000, -3)
+    expect(() => toNative(801, 0, 1, { width: 800, height: 600 })).toThrow(
+      "x must be 0 to 799 and y 0 to 599, in the latest screenshot's pixels. Don't use a zoomed image's pixels.",
+    )
   })
 
   it("round-trips every model pixel to within one framebuffer pixel", () => {
@@ -332,5 +380,173 @@ describe("serve and run helpers", () => {
     expect(systemPrompt({ width: 1280, height: 720 }, true)).toContain(
       "ui_find",
     )
+  })
+})
+
+describe("cua serve's listener", () => {
+  it("keeps a request open while a long action runs", async () => {
+    const real = Bun.serve.bind(Bun) as (
+      o: object,
+    ) => ReturnType<typeof Bun.serve>
+    const spy = spyOn(Bun, "serve").mockImplementation((o: object) =>
+      real({ idleTimeout: 1, ...o }),
+    )
+    const slow = async (): Promise<Response> => {
+      await Bun.sleep(5500)
+      return new Response("done")
+    }
+    const ours = listen(0, slow)
+    const unset = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: slow })
+    try {
+      const get = async (port: number | undefined): Promise<string> =>
+        await fetch(`http://127.0.0.1:${String(port)}/`).then(
+          async (r) => await r.text(),
+          (e: unknown) => `dropped: ${String(e)}`,
+        )
+      const [mine, control] = await Promise.all([
+        get(ours.port),
+        get(unset.port),
+      ])
+      expect(control).toStartWith("dropped")
+      expect(mine).toBe("done")
+    } finally {
+      spy.mockRestore()
+      await ours.stop(true)
+      await unset.stop(true)
+    }
+  }, 20_000)
+})
+
+describe("extra tools after the screen resizes", () => {
+  const BOX = { width: 640, height: 400 }
+  const TARGET = [600, 180, 40, 40] as const
+  let dir = ""
+  let qmp: FakeQmp
+  let screen = { width: 1280, height: 800 }
+  const sent: { type: string; data: { axis?: string; value?: number } }[] = []
+  let computer: Computer
+
+  beforeEach(async () => {
+    dir = mkdtempSync(resolve(tmpdir(), "winvm-cua-extras-"))
+    qmp = new FakeQmp(resolve(dir, "qmp.sock"))
+    screen = { width: 1280, height: 800 }
+    sent.length = 0
+    qmp.handler = (cmd) => {
+      const args = (cmd.arguments ?? {}) as Record<string, unknown>
+      if (cmd.execute === "screendump") {
+        const { width: w, height: h } = screen
+        writeFileSync(
+          String(args.filename),
+          Buffer.concat([
+            Buffer.from(`P6\n${String(w)} ${String(h)}\n255\n`, "latin1"),
+            Buffer.alloc(w * h * 3, 0x80),
+          ]),
+        )
+      }
+      if (cmd.execute === "input-send-event")
+        sent.push(...(args.events as typeof sent))
+      return { return: {} }
+    }
+    await qmp.listen()
+    computer = new Computer({ qmp: qmp.path } as Paths, BOX)
+    expect((await computer.run("screenshot", {})).isError).toBe(false)
+    expect((await computer.display()).scale).toBe(0.5)
+    screen = { width: 640, height: 400 }
+  })
+
+  afterEach(async () => {
+    computer.close()
+    await qmp.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const said = (r: Result): string =>
+    r.content.map((c) => (c.type === "text" ? c.text : "")).join("\n")
+
+  const clicksTheTarget = async (reply: string): Promise<void> => {
+    const m = /centre \[(\d+), (\d+)\]/.exec(reply)
+    expect(m?.slice(1)).toEqual(["620", "200"])
+    sent.length = 0
+    const r = await computer.run("left_click", {
+      coordinate: [Number(m?.[1]), Number(m?.[2])],
+    })
+    expect(r.isError).toBe(false)
+    expect(sent.find((e) => e.data.axis === "x")?.data.value).toBe(
+      scaleAxis(620, 640),
+    )
+    expect(sent.find((e) => e.data.axis === "y")?.data.value).toBe(
+      scaleAxis(200, 400),
+    )
+  }
+
+  it("scales ocr_find by the screen OCR read, and clicks agree", async () => {
+    const find = spyOn(ocr, "findOnScreen").mockImplementation(async () => {
+      const box: ocr.TextBox = { text: "OK", confidence: 0.9, box: TARGET }
+      const last = { boxes: [box], ...screen, shotMs: 0, ocrMs: 0 }
+      return await Promise.resolve({ hit: box, last })
+    })
+    try {
+      const extras = new Extras("cua-test", computer)
+      const r = await extras.run("ocr_find", { text: "OK" })
+      expect(r.isError).toBe(false)
+      expect(said(r)).toContain(
+        "changed size to 640x400; screenshots are now 640x400",
+      )
+      await clicksTheTarget(said(r))
+      expect(said(await extras.run("ocr_find", { text: "OK" }))).not.toContain(
+        "changed size",
+      )
+    } finally {
+      find.mockRestore()
+    }
+  })
+
+  it("scales ui_find and ui_click by the current screen, and clicks agree", async () => {
+    const button: Element = {
+      name: "OK",
+      controlType: "Button",
+      bounds: TARGET,
+      pid: 1,
+    }
+    const fake = {
+      findAll: async () => await Promise.resolve([button]),
+      click: async () =>
+        await Promise.resolve({ did: "click", element: button, ms: 0 }),
+    } as unknown as Ui
+    const open = spyOn(ui, "forInstance").mockResolvedValue(fake)
+    try {
+      const extras = new Extras("cua-test", computer)
+      const found = await extras.run("ui_find", { name: "OK" })
+      expect(found.isError).toBe(false)
+      expect(said(found)).toContain("box [600, 180, 40x40]")
+      expect(said(found)).toContain("changed size to 640x400")
+      await clicksTheTarget(said(found))
+
+      screen = { width: 1280, height: 800 }
+      const clicked = await extras.run("ui_click", { name: "OK" })
+      expect(said(clicked)).toContain("centre [310, 100]")
+      expect(said(clicked)).toContain("changed size to 1280x800")
+      expect((await computer.display()).scale).toBe(0.5)
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it("refuses a point off the screen a fresh look found, not the old one", async () => {
+    screen = { width: 320, height: 200 }
+    const find = spyOn(ocr, "findOnScreen").mockImplementation(async () => {
+      const last = { boxes: [], ...screen, shotMs: 0, ocrMs: 0 }
+      return await Promise.resolve({ hit: null, last })
+    })
+    try {
+      await new Extras("cua-test", computer).run("ocr_find", { text: "OK" })
+      sent.length = 0
+      const r = await computer.run("left_click", { coordinate: [400, 100] })
+      expect(r.isError).toBe(true)
+      expect(said(r)).toContain("off the 320x200 screenshot")
+      expect(sent).toEqual([])
+    } finally {
+      find.mockRestore()
+    }
   })
 })

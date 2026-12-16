@@ -8,7 +8,7 @@ import { pickTarget } from "../src/cdp"
 import { commands, splitWords } from "../src/hoststep"
 import { JobError, parseJob } from "../src/job"
 import type { TextBox } from "../src/ocr"
-import { centre, parseBoxes, rank } from "../src/ocr"
+import { centre, parseBoxes, rank, recognize } from "../src/ocr"
 import {
   fileTimeToIso,
   filterToasts,
@@ -126,6 +126,33 @@ describe("ocr", () => {
       y: 60,
     })
   })
+
+  it.skipIf(process.platform !== "darwin" || Bun.which("swiftc") === null)(
+    "reads 12px labels on a 1920x1080 screen once each, where they are",
+    async () => {
+      const shot = resolve(import.meta.dir, "fixtures", "ocr-1920x1080.png")
+      const labels = [
+        "Recycle Bin",
+        "Notepad file",
+        "Display settings",
+        "Bluetooth devices",
+        "System sound",
+        "Network status",
+      ]
+      const all = await recognize(shot)
+      expect(all.map((x) => x.text).sort()).toEqual(
+        labels.flatMap((l) => [l, l, l, l]).sort(),
+      )
+      const hits = rank(await recognize(shot, { find: "status" }), "status")
+      expect(hits).toHaveLength(4)
+      const first = hits[0]
+      if (first === undefined) throw new Error("no hit")
+      const at = centre(first)
+      expect(Math.abs(at.x - 586)).toBeLessThan(12)
+      expect(Math.abs(at.y - 72)).toBeLessThan(8)
+    },
+    120_000,
+  )
 })
 
 describe("toasts", () => {
