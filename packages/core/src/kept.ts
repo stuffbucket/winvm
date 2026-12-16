@@ -272,8 +272,8 @@ export async function openKeeper(
       if (
         hello !== null &&
         hello.child === null &&
-        !retired &&
-        !servingHere(p)
+        hello.service?.pid !== process.pid &&
+        !retired
       ) {
         retired = true
         deadline = Date.now() + LINGER_MS + OPEN_MS

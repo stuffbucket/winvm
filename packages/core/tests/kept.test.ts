@@ -1283,6 +1283,7 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
     p: ReturnType<typeof pathsFor>,
     child: number | null,
     kill: (request: Record<string, unknown>) => Record<string, unknown>,
+    service: number | null = null,
   ): Promise<ReturnType<typeof createServer>> => {
     mkdirSync(keeperDir(p), { recursive: true })
     const server = createServer((socket) => {
@@ -1296,6 +1297,7 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
                 pid: 9,
                 protocol: 2,
                 child: child === null ? null : { name: "qemu", pid: child },
+                service: service === null ? null : { pid: service },
               }
             : typeof request.protocol === "number" && request.protocol > 2
               ? {
@@ -1395,13 +1397,42 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
     }
   }, 15_000)
 
-  it("is never asked to exit by its own service, which refuses the launch instead", async () => {
+  it("is left to exit by a service it doesn't run, which then launches through a current keeper", async () => {
+    const p = pathsFor(NAME)
+    const server = await oldKeeper(p, null, () => ({ ok: true }))
+    setTimeout(() => {
+      server.close()
+      rmSync(keeperSocket(p), { force: true })
+    }, 300)
+    writeFileSync(
+      p.service,
+      JSON.stringify({
+        pid: process.pid,
+        cli: "",
+        version: "0",
+        startedAt: "",
+      }),
+    )
+    try {
+      await leasedLaunch()
+      expect(ops()).toEqual(["launch-sidecar", "launch"])
+    } finally {
+      server.close()
+    }
+  }, 15_000)
+
+  it("is never waited on by the service it runs, which refuses the launch instead", async () => {
     const p = pathsFor(NAME)
     const asked: Record<string, unknown>[] = []
-    const server = await oldKeeper(p, null, (request) => {
-      asked.push(request)
-      return { ok: true }
-    })
+    const server = await oldKeeper(
+      p,
+      null,
+      (request) => {
+        asked.push(request)
+        return { ok: true }
+      },
+      process.pid,
+    )
     writeFileSync(
       p.service,
       JSON.stringify({
@@ -1423,7 +1454,7 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
 
   it("says, when its own service refuses a launch, that Windows is stopped and what starts it again", async () => {
     const p = pathsFor(NAME)
-    const server = await oldKeeper(p, null, () => ({ ok: true }))
+    const server = await oldKeeper(p, null, () => ({ ok: true }), process.pid)
     writeFileSync(
       p.service,
       JSON.stringify({
