@@ -374,6 +374,8 @@ fn serve(stream: &UnixStream, context: &Context) {
         Ok(None) => {}
         Err(refusal) => send_refusal(stream, &refusal),
     }
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = io::copy(&mut reader.take(MAX_HEADER_BYTES), &mut io::sink());
 }
 
 fn parse_request(line: &[u8]) -> Outcome<Request> {

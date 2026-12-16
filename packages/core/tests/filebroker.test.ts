@@ -1,4 +1,11 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+} from "bun:test"
 import {
   mkdirSync,
   mkdtempSync,
@@ -166,6 +173,18 @@ describe.skipIf(!brokerUsable)(
         ),
       ).toEqual([])
     })
+
+    it("hands a slow reader every byte before it closes", async () => {
+      const bytes = new Uint8Array(512 * 1024).map((_, i) => i % 253)
+      await writeFile(at("slow.bin"), bytes, bytes.length)
+      const got = await readFile(at("slow.bin"))
+      const parts: Uint8Array[] = []
+      for await (const chunk of got.body) {
+        parts.push(chunk)
+        await Bun.sleep(10)
+      }
+      expect(digest(Buffer.concat(parts))).toBe(digest(bytes))
+    }, 30_000)
 
     it("stops when its signal aborts", async () => {
       const controller = new AbortController()
