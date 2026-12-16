@@ -2692,7 +2692,9 @@ html[data-os="macos"] .toolbar {
 .segmented__item[data-pressed] {
   background: var(--surface-card);
   color: var(--text-strong);
-  box-shadow: var(--elevation-card);
+  box-shadow:
+    0 0 0 var(--border-width-hairline) var(--border-strong),
+    var(--elevation-card);
 }
 .segmented__item:focus-visible {
   outline: var(--focus-ring);
