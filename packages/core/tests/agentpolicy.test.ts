@@ -412,6 +412,30 @@ describe("winvm agents", () => {
     expect(r.out).toContain("~/winvm-transfer/test  read, write")
   })
 
+  it("checks a proposed policy without writing it", () => {
+    writeAgents({ winvm: { mcp: "observe" } })
+    const before = readFileSync(settingsPath(env), "utf8")
+    const ok = cli([
+      `--check=${JSON.stringify({ winvm: { cua: "full", folders: [{ path: "~/Downloads", ops: ["read"] }] }, instances: { test: {} } })}`,
+    ])
+    expect(ok.code).toBe(0)
+    expect(JSON.parse(ok.out)).toEqual({
+      winvm: { cua: "full", folders: [{ path: "~/Downloads", ops: ["read"] }] },
+    })
+    const denied = cli([
+      `--check=${JSON.stringify({ winvm: { folders: [{ path: "~/.ssh", ops: ["read"] }] } })}`,
+    ])
+    expect(denied.code).toBe(1)
+    expect(denied.err).toContain("always off-limits")
+    expect(
+      cli([
+        `--check=${JSON.stringify({ instances: { test: { folders: [{ path: "~/Downloads", ops: ["read"] }] } } })}`,
+      ]).err,
+    ).toContain("only be allowed for every VM")
+    expect(cli(["--check=nope"]).code).toBe(2)
+    expect(readFileSync(settingsPath(env), "utf8")).toBe(before)
+  })
+
   it("isn't bypassed through winvm settings --section", () => {
     const error = spyOn(console, "error").mockImplementation(() => {})
     try {

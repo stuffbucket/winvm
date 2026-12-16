@@ -1,6 +1,7 @@
 mod about;
 mod activity;
 mod agent;
+mod agentaccess;
 mod checkpoints;
 mod close;
 mod dragout;
@@ -68,6 +69,7 @@ const VERBS: &[&str] = &[
     "create",
     "destroy",
     "mcp",
+    "agents",
     "sleep",
     "wake",
     "lock",
@@ -1371,6 +1373,7 @@ pub fn run() {
             terminal_open,
             terminal_take,
             agent::agent_fetch,
+            agentaccess::agents_apply,
             checkpoints::checkpoint_image,
             usage::instance_usage,
             activity::note_input,

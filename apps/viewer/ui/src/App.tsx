@@ -1280,6 +1280,7 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
         <SettingsDialog
           key={w.name}
           instance={w.name}
+          names={w.names}
           title={title ?? t("app.name")}
           machineInfo={machineInfo}
           pauseOverlay={pauseOverlay}

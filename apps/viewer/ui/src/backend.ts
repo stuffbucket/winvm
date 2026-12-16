@@ -821,6 +821,12 @@ export const readText = (): Promise<string> =>
 export const homeDir = (): Promise<string> =>
   tauri().core.invoke<string>("home_dir")
 
+export const agentsApply = (
+  agents: unknown,
+  change: string | null,
+): Promise<void> =>
+  tauri().core.invoke<void>("agents_apply", { agents, change })
+
 export interface DragOutItem {
   readonly path: string
   readonly name: string
