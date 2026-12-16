@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
+  chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -15,6 +17,7 @@ import { join, resolve } from "node:path"
 
 import type { Launch, Ran } from "../src/mcpcmds"
 import {
+  bundleVersion,
   codeConfigPath,
   codeInstall,
   codeUninstall,
@@ -26,6 +29,7 @@ import {
   legacyIn,
   legacyInstance,
   migrateAll,
+  migrationSkipped,
   SERVER,
 } from "../src/mcpcmds"
 
@@ -535,5 +539,91 @@ describe("replacing winvm-<name> servers with winvm", () => {
         },
       ),
     ).toEqual([])
+  })
+})
+
+describe("the migration the app runs at launch", () => {
+  const plist = (version: string): string =>
+    `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>${version}</string>\n</dict>\n</plist>\n`
+  const bundle = (version: string | null): string => {
+    const app = join(dir, `v${version ?? "none"}`, "winvm.app")
+    mkdirSync(join(app, "Contents", "MacOS"), { recursive: true })
+    if (version !== null)
+      writeFileSync(join(app, "Contents", "Info.plist"), plist(version))
+    return join(app, "Contents", "MacOS", "winvm")
+  }
+
+  it("reads the version of the app bundle the CLI is in", () => {
+    expect(bundleVersion(bundle("0.2.0"))).toBe("0.2.0")
+    expect(bundleVersion(bundle("0.0.0"))).toBe("0.0.0")
+    expect(bundleVersion(bundle(null))).toBeNull()
+    expect(bundleVersion("/usr/local/bin/winvm")).toBeNull()
+  })
+
+  it("runs only from an installed release of the app", () => {
+    const app = (command: string): Launch => ({ ...L, command, from: "app" })
+    expect(migrationSkipped(app(bundle("0.2.0")), "0.2.0")).toBeNull()
+    for (const version of ["0.0.0", "", null])
+      expect(migrationSkipped(app(bundle("0.0.0")), version)).toContain(
+        "is a development build",
+      )
+    const source: Launch = {
+      command: "/opt/bun",
+      args: ["/repo/apps/cli/src/winvm.ts", "mcp"],
+      env: {},
+      from: "source",
+    }
+    expect(migrationSkipped(source, null)).toContain(
+      "only runs from an installed release of the winvm app",
+    )
+    expect(migrationSkipped({ ...source, from: "cli" }, null)).toContain(
+      "winvm mcp install claude-code",
+    )
+  })
+
+  it("leaves Claude's settings alone when run from a source checkout", () => {
+    const desktop = join(dir, "claude_desktop_config.json")
+    const before = JSON.stringify({
+      mcpServers: {
+        "winvm-demo": {
+          command: "/opt/bun",
+          args: ["/repo/apps/cli/src/winvm.ts", "mcp", "-i", "demo"],
+        },
+      },
+    })
+    writeFileSync(desktop, before)
+    const ran = join(dir, "claude-ran")
+    const claude = join(dir, "claude")
+    writeFileSync(
+      claude,
+      `#!/bin/sh\necho "$@" >> "${ran}"\necho "winvm-demo: x mcp -i demo"\n`,
+    )
+    chmodSync(claude, 0o755)
+    const cli = resolve(
+      import.meta.dir,
+      "..",
+      "..",
+      "..",
+      "apps",
+      "cli",
+      "src",
+      "winvm.ts",
+    )
+    const r = Bun.spawnSync([process.execPath, cli, "mcp", "migrate"], {
+      env: {
+        ...process.env,
+        WINVM_HOME: join(dir, "home"),
+        WINVM_CLAUDE_DESKTOP_CONFIG: desktop,
+        CLAUDE_CONFIG_DIR: join(dir, "claude-config"),
+        WINVM_CLAUDE: claude,
+      },
+    })
+    expect(r.exitCode).toBe(0)
+    expect(r.stdout.toString()).toContain(
+      "Skipped: winvm mcp migrate only runs",
+    )
+    expect(readFileSync(desktop, "utf8")).toBe(before)
+    expect(existsSync(ran)).toBe(false)
+    expect(backups()).toEqual([])
   })
 })
