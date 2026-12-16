@@ -8,5 +8,15 @@
 	<string>winvm</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>An AI agent asked winvm to copy files between your Desktop folder and a Windows virtual machine. winvm only uses the folders you allowed for agents in its settings.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>An AI agent asked winvm to copy files between your Documents folder and a Windows virtual machine. winvm only uses the folders you allowed for agents in its settings.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>An AI agent asked winvm to copy files between your Downloads folder and a Windows virtual machine. winvm only uses the folders you allowed for agents in its settings.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>An AI agent asked winvm to copy files between a removable drive and a Windows virtual machine. winvm only uses the folders you allowed for agents in its settings.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>An AI agent asked winvm to copy files between a network drive and a Windows virtual machine. winvm only uses the folders you allowed for agents in its settings.</string>
 </dict>
 </plist>
