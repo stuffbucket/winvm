@@ -119,10 +119,11 @@ export function brokerFiles(socket: string, signal?: AbortSignal): MacFiles {
         const got = await broker.readFile(target(g))
         return { size: got.size, body: streamOf(got.body) }
       }),
-    mkdir: async (g) =>
+    mkdir: async (g) => {
       await guarded(g, async () => {
         await broker.mkdir(target(g))
-      }),
+      })
+    },
     write: async (g, body, size) =>
       await guarded(
         g,
