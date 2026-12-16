@@ -705,6 +705,16 @@ const GROUPS: readonly Group[] = [
         more: true,
       },
       {
+        name: "agents",
+        summary: "what agents may do in a VM; can only narrow it",
+        usage: ["agents [-i name] [mcp=LEVEL] [cua=LEVEL] [--json]"],
+        notes: [
+          "LEVEL is off, observe, interact or full. Everything starts off. Without -i it shows or narrows the levels for every VM; -i narrows one VM.",
+          "Allowing more is done in the winvm app. Mac files are limited to ~/winvm-transfer/<name> unless you allow other folders there.",
+        ],
+        more: true,
+      },
+      {
         name: "rmi",
         summary: "remove a base image (undoes its read-only seal)",
         usage: ["rmi <image> [--force]"],
