@@ -91,6 +91,13 @@ objc2-core-graphics = { version = "=0.3.2", default-features = false, features =
     "CGEvent",
     "CGEventTypes",
 ] }
+# Touch ID or the login password before agents get more access (src/agentaccess.rs).
+objc2-local-authentication = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "LAContext",
+    "LAError",
+] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

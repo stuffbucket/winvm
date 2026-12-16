@@ -184,7 +184,7 @@ pub fn operation_of(args: &[String]) -> String {
 pub fn timeout_for(args: &[String]) -> Option<Duration> {
     match args.first().map_or("", String::as_str) {
         "status" | "info" | "doctor" | "list" | "show" | "protect" | "unprotect" | "settings"
-        | "config" | "help" | "version" => Some(READ_TIMEOUT),
+        | "agents" | "config" | "help" | "version" => Some(READ_TIMEOUT),
         "terminal" | "open" => Some(CONNECT_TIMEOUT),
         "events" if !crate::events::follows(args) => Some(READ_TIMEOUT),
         "share" | "mcp" if subcommand(args) == Some("status") => Some(READ_TIMEOUT),
