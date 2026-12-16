@@ -80,14 +80,14 @@ const isCode = (v: unknown): v is ErrorCode =>
 
 const DROPPED: readonly (string | undefined)[] = ["ECONNRESET", "EPIPE"]
 
-function dropped(error: unknown): unknown {
+function dropped(error: unknown): Error {
   const code = (error as NodeJS.ErrnoException | null)?.code
-  return DROPPED.includes(code)
-    ? new FileBrokerError(
-        "lost",
-        `the file broker's connection dropped mid-copy (${String(code)})`,
-      )
-    : error
+  if (DROPPED.includes(code))
+    return new FileBrokerError(
+      "lost",
+      `the file broker's connection dropped mid-copy (${String(code)})`,
+    )
+  return error instanceof Error ? error : new Error(String(error))
 }
 
 class Wire {
