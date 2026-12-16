@@ -569,10 +569,10 @@ interface WideningCase {
   readonly widens: readonly Widening[]
 }
 
-const fixture = <T>(name: string): T =>
+const fixture = (name: string): unknown =>
   JSON.parse(
     readFileSync(resolve(import.meta.dir, "fixtures", name), "utf8"),
-  ) as T
+  )
 
 describe("the widening fixtures the app's Touch ID check shares", () => {
   const policy = (raw: unknown): Policy => {
@@ -580,7 +580,7 @@ describe("the widening fixtures the app's Touch ID check shares", () => {
     if (typeof p === "string") throw new Error(p)
     return p
   }
-  for (const c of fixture<WideningCase[]>("agent-widening.json"))
+  for (const c of fixture("agent-widening.json") as WideningCase[])
     it(c.name, () => {
       expect(widenings(policy(c.before), policy(c.after))).toEqual(c.widens)
     })

@@ -696,19 +696,25 @@ export function forgetAgents(instance: string, env: Env = process.env): void {
 const AGENTS_USAGE =
   "usage: winvm agents [-i name] [mcp=LEVEL] [cua=LEVEL] [--json] | winvm agents --policy | winvm agents --check=JSON"
 
-function printView(stored: Loaded, proposed: Policy): void {
+export function agentsView(
+  stored: Loaded,
+  proposed: Policy,
+  instances: readonly string[] = listInstances(),
+): Record<string, unknown> {
   const vms = [
-    ...new Set([...listInstances(), ...Object.keys(proposed.instances)]),
+    ...new Set([...instances, ...Object.keys(proposed.instances)]),
   ].sort()
-  console.log(
-    JSON.stringify({
-      levels: LEVELS,
-      agents: policyJson(proposed),
-      error: stored.error,
-      widens: widenings(stored.policy, proposed),
-      vms: vms.map((name) => ({ name, transfer: transferFolder(name) })),
-    }),
-  )
+  return {
+    levels: LEVELS,
+    agents: policyJson(proposed),
+    error: stored.error,
+    widens: widenings(stored.policy, proposed),
+    vms: vms.map((name) => ({ name, transfer: transferFolder(name) })),
+  }
+}
+
+function printView(stored: Loaded, proposed: Policy): void {
+  console.log(JSON.stringify(agentsView(stored, proposed)))
 }
 
 function checkCmd(proposed: string, env: Env): number {
