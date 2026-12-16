@@ -45,7 +45,10 @@ export function Segmented({
   readonly label?: string
 }): JSX.Element {
   const group = useRef<HTMLDivElement | null>(null)
+  const shown = useRef(value)
   useEffect(() => {
+    if (shown.current === value) return
+    shown.current = value
     const g = group.current
     if (g === null || !g.contains(document.activeElement)) return
     g.querySelector<HTMLElement>("[data-pressed]")?.focus()
