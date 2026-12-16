@@ -36,10 +36,22 @@ const shown = (g: MacGrant): string =>
 const below = (relative: string, name: string): string =>
   relative === "" || name === "" ? relative + name : `${relative}/${name}`
 
-function refusal(g: MacGrant, error: unknown): unknown {
+type Doing = "look" | "read" | "write"
+
+const AGAIN = "Try the copy again; if the VM stopped too, start it first."
+
+const stopped = (g: MacGrant, doing: Doing): string =>
+  ({
+    look: `The VM's keeper stopped while winvm looked at ${shown(g)} on the Mac. ${AGAIN}`,
+    read: `The VM's keeper stopped while sending ${shown(g)} from the Mac. Windows has no partial copy of it, since a file only takes its name there once it arrives whole; files copied before it are in place. ${AGAIN}`,
+    write: `The VM's keeper stopped while saving ${shown(g)} on the Mac. Nothing was left half-written: a file only takes its name once it arrives whole, and the keeper deletes the unfinished temporary file when it next starts. Files copied before it are in place. ${AGAIN}`,
+  })[doing]
+
+function refusal(g: MacGrant, error: unknown, doing: Doing): unknown {
   if (!(error instanceof broker.FileBrokerError)) return error
   if (error.code === "not-found")
     return new MacFileError(`${shown(g)} doesn't exist on the Mac`)
+  if (error.code === "lost") return new MacFileError(stopped(g, doing))
   return new MacFileError(`${shown(g)}: ${error.message}`)
 }
 
@@ -53,12 +65,15 @@ function plain(path: string, kind: broker.FileKind, links: number): void {
 }
 
 function streamOf(
+  g: MacGrant,
   source: AsyncIterable<Uint8Array>,
 ): ReadableStream<Uint8Array> {
   const chunks = source[Symbol.asyncIterator]()
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const next = await chunks.next()
+      const next = await chunks.next().catch((error: unknown) => {
+        throw refusal(g, error, "read")
+      })
       if (next.done === true) controller.close()
       else controller.enqueue(next.value)
     },
@@ -77,12 +92,13 @@ export function brokerFiles(socket: string, signal?: AbortSignal): MacFiles {
   })
   const guarded = async <T>(
     g: MacGrant,
+    doing: Doing,
     work: () => Promise<T>,
   ): Promise<T> => {
     try {
       return await work()
     } catch (error) {
-      throw refusal(g, error)
+      throw refusal(g, error, doing)
     }
   }
   const list = async (g: MacGrant): Promise<readonly MacEntry[]> => {
@@ -113,20 +129,21 @@ export function brokerFiles(socket: string, signal?: AbortSignal): MacFiles {
     return out
   }
   return {
-    list: async (g) => await guarded(g, async () => await list(g)),
+    list: async (g) => await guarded(g, "look", async () => await list(g)),
     read: async (g) =>
-      await guarded(g, async () => {
+      await guarded(g, "read", async () => {
         const got = await broker.readFile(target(g))
-        return { size: got.size, body: streamOf(got.body) }
+        return { size: got.size, body: streamOf(g, got.body) }
       }),
     mkdir: async (g) => {
-      await guarded(g, async () => {
+      await guarded(g, "look", async () => {
         await broker.mkdir(target(g))
       })
     },
     write: async (g, body, size) =>
       await guarded(
         g,
+        "write",
         async () => (await broker.writeFile(target(g), body, size)).size,
       ),
   }

@@ -680,6 +680,68 @@ describe.skipIf(!brokerUsable)(
       expect(existsSync(transfer("ui"))).toBe(true)
       expect(readdirSync(transfer("demo")).sort()).toEqual(["notes.txt", "w"])
     })
+
+    it("say the keeper stopped mid-copy, and what that left behind, instead of a socket error", async () => {
+      writeAgents({ winvm: { mcp: "full" } })
+      const transfer = join(home, "winvm-transfer", "demo")
+      const size = 64 * 1024 * 1024
+      const keeper = async (): Promise<void> => {
+        ;(await brokers.get("demo"))?.stop()
+      }
+      const agent = new (class extends FakeAgent {
+        override async put(
+          guest: string,
+          data: ReadableStream<Uint8Array>,
+        ): Promise<{ bytes: number; ms: number }> {
+          await keeper()
+          await Bun.sleep(100)
+          return await super.put(guest, data)
+        }
+        override async stream(): Promise<{
+          size: number
+          body: ReadableStream<Uint8Array>
+        }> {
+          let sent = 0
+          const body = new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              if (sent === 4 << 20) await keeper()
+              await Bun.sleep(10)
+              sent += 1 << 20
+              controller.enqueue(new Uint8Array(1 << 20))
+            },
+          })
+          return await Promise.resolve({ size, body })
+        }
+      })()
+      const { tools } = setup({ agent, files })
+
+      const down = await tools.call("copy_from_windows", {
+        instance: "demo",
+        windows_path: "C:\\big.bin",
+        mac_path: "~/winvm-transfer/demo/big.bin",
+      })
+      expect(down.isError).toBe(true)
+      expect(text(down)).toBe(
+        `The VM's keeper stopped while saving ${transfer}/big.bin on the Mac. Nothing was left half-written: a file only takes its name once it arrives whole, and the keeper deletes the unfinished temporary file when it next starts. Files copied before it are in place. Try the copy again; if the VM stopped too, start it first.`,
+      )
+      expect(readdirSync(transfer).filter((n) => !n.endsWith(".part"))).toEqual(
+        [],
+      )
+
+      rmSync((await brokers.get("demo"))?.socket ?? "", { force: true })
+      brokers.delete("demo")
+      writeFileSync(join(transfer, "big.bin"), new Uint8Array(size))
+      const up = await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~/winvm-transfer/demo/big.bin",
+        windows_path: "C:\\big.bin",
+      })
+      expect(up.isError).toBe(true)
+      expect(text(up)).toBe(
+        `The VM's keeper stopped while sending ${transfer}/big.bin from the Mac. Windows has no partial copy of it, since a file only takes its name there once it arrives whole; files copied before it are in place. Try the copy again; if the VM stopped too, start it first.`,
+      )
+      expect(agent.puts).toEqual([])
+    }, 30_000)
   },
 )
 

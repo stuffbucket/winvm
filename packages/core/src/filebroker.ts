@@ -51,6 +51,7 @@ export type ErrorCode =
   | "io"
   | "busy"
   | "no-broker"
+  | "lost"
   | "broken"
 
 export class FileBrokerError extends Error {
@@ -77,6 +78,18 @@ const CODES: readonly ErrorCode[] = [
 const isCode = (v: unknown): v is ErrorCode =>
   typeof v === "string" && (CODES as readonly string[]).includes(v)
 
+const DROPPED: readonly (string | undefined)[] = ["ECONNRESET", "EPIPE"]
+
+function dropped(error: unknown): unknown {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return DROPPED.includes(code)
+    ? new FileBrokerError(
+        "lost",
+        `the file broker's connection dropped mid-copy (${String(code)})`,
+      )
+    : error
+}
+
 class Wire {
   private buffer: Buffer = Buffer.alloc(0)
   private readonly socket: Socket
@@ -87,11 +100,13 @@ class Wire {
     this.socket = socket
     this.chunks = socket[Symbol.asyncIterator]() as AsyncIterator<Buffer>
     this.ended = new Promise<never>((_, fail) => {
-      socket.once("error", fail)
+      socket.once("error", (error) => {
+        fail(dropped(error))
+      })
       socket.once("close", () => {
         fail(
           new FileBrokerError(
-            "broken",
+            "lost",
             "the file broker closed the connection mid-copy",
           ),
         )
@@ -101,7 +116,9 @@ class Wire {
   }
 
   private async more(): Promise<boolean> {
-    const next = await this.chunks.next()
+    const next = await this.chunks.next().catch((error: unknown) => {
+      throw dropped(error)
+    })
     if (next.done === true) return false
     this.buffer =
       this.buffer.length === 0
@@ -124,7 +141,7 @@ class Wire {
       }
       if (!(await this.more()))
         throw new FileBrokerError(
-          "broken",
+          "lost",
           "the file broker closed the connection early",
         )
     }
@@ -135,7 +152,7 @@ class Wire {
     while (left > 0) {
       if (this.buffer.length === 0 && !(await this.more()))
         throw new FileBrokerError(
-          "broken",
+          "lost",
           `the file broker stopped after ${String(size - left)} of ${String(size)} bytes`,
         )
       const take = Math.min(left, this.buffer.length)
