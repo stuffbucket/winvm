@@ -32,6 +32,7 @@ import { keeperDir, keeperSocket } from "../src/kept"
 import { brokerFiles, keeperFiles, type MacFiles } from "../src/macfiles"
 import type { AgentLike, Deps, ToolResult } from "../src/mcp"
 import { Tools } from "../src/mcp"
+import type { Notice, Sent } from "../src/notices"
 import type { Paths } from "../src/paths"
 import { settingsPath } from "../src/settings"
 import { ALLOW_ALL } from "./fakes/access"
@@ -137,7 +138,11 @@ class FakeAgent implements AgentLike {
 }
 
 function setup(
-  o: { readonly agent?: FakeAgent; readonly files?: Deps["macFiles"] } = {},
+  o: {
+    readonly agent?: FakeAgent
+    readonly files?: Deps["macFiles"]
+    readonly notify?: Deps["notify"]
+  } = {},
 ): { tools: Tools; acted: string[]; agent: FakeAgent } {
   const acted: string[] = []
   const agent = o.agent ?? new FakeAgent({ "": [] })
@@ -155,6 +160,7 @@ function setup(
       check(iface, instance, tool, input, env),
     macAccess: (instance, path, op) => macAccess(instance, path, op, env),
     macFiles: o.files ?? ALLOW_ALL.macFiles,
+    notify: o.notify ?? ALLOW_ALL.notify,
     policy: () => loadPolicy(env),
     guest: (name) => ({
       name,
@@ -324,6 +330,150 @@ describe("the copy tools under the agent policy", () => {
     expect(agent.puts).toEqual([])
     expect(agent.streams).toEqual([])
   })
+  describe("a folder macOS protects", () => {
+    const order: string[] = []
+    const notices: Notice[] = []
+    const files: Deps["macFiles"] = async () => {
+      order.push("broker")
+      return await Promise.reject(new Error("no broker in this test"))
+    }
+    const notify =
+      (sent: Sent): Deps["notify"] =>
+      async (n) => {
+        order.push("notice")
+        notices.push(n)
+        return await Promise.resolve(sent)
+      }
+    beforeEach(() => {
+      order.length = 0
+      notices.length = 0
+      writeAgents({
+        winvm: {
+          mcp: "full",
+          folders: [
+            { path: "~/Downloads", ops: ["read", "write"] },
+            { path: "~/work", ops: ["read"] },
+          ],
+        },
+      })
+    })
+
+    it("is announced to the user before the keeper is asked for it", async () => {
+      const { tools } = setup({
+        files,
+        notify: notify({ outcome: "shown", reason: null }),
+      })
+      const r = await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~/Downloads/report.pdf",
+        windows_path: "C:\\x",
+      })
+      expect(text(r)).toBe("no broker in this test")
+      expect(order).toEqual(["notice", "broker"])
+      expect(notices).toEqual([
+        {
+          kind: "agentAccess",
+          title: "AI agent on “demo”: Downloads folder",
+          body: "Its copy_to_windows tool wants to read ~/Downloads/report.pdf. If macOS now asks whether “winvm” can access your Downloads folder, it’s for this.",
+          target: "settings/agents",
+        },
+      ])
+    })
+
+    it("is refused, without reaching the keeper, when the notice can't be shown", async () => {
+      const agent = new FakeAgent({ "C:\\w": [{ name: "a.txt", dir: false }] })
+      const { tools } = setup({
+        agent,
+        files,
+        notify: notify({
+          outcome: "unavailable",
+          reason: "not running from an app bundle",
+        }),
+      })
+      const up = await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~/Downloads/report.pdf",
+        windows_path: "C:\\x",
+      })
+      expect(up.isError).toBe(true)
+      expect(text(up)).toBe(
+        "Nothing was copied. macOS protects the user's Downloads folder, so before an AI agent opens ~/Downloads/report.pdf winvm shows a notification saying which VM and tool are asking, and it couldn't be shown (not running from an app bundle). This copy of winvm can't show notifications; they need the installed, signed winvm app. Don't try to work around it.",
+      )
+      const down = await tools.call("copy_from_windows", {
+        instance: "demo",
+        windows_path: "C:\\w",
+        mac_path: "~/Downloads/w",
+      })
+      expect(down.isError).toBe(true)
+      expect(text(down)).toContain("couldn't be shown")
+      expect(order).toEqual(["notice", "notice"])
+      expect(agent.streams).toEqual([])
+    })
+
+    it("explains each reason a notice wasn't seen and how to fix it", async () => {
+      const cases: readonly [Sent["outcome"], string][] = [
+        ["off", "turned off in winvm → Settings → Notifications"],
+        ["no-app", "The winvm app isn't running"],
+        ["no-answer", "didn't answer"],
+        ["denied", "System Settings → Notifications → winvm"],
+        ["quiet", "Banners or Alerts"],
+        ["asking", "winvm is asking the user now"],
+        ["not-asked", "Allow Notifications"],
+        ["failed", "macOS didn't show it"],
+      ]
+      for (const [outcome, fix] of cases) {
+        const { tools } = setup({
+          files,
+          notify: notify({ outcome, reason: null }),
+        })
+        const r = await tools.call("copy_to_windows", {
+          instance: "demo",
+          mac_path: "~/Downloads",
+          windows_path: "C:\\x",
+        })
+        expect([outcome, r.isError, text(r).includes(fix)]).toEqual([
+          outcome,
+          true,
+          true,
+        ])
+      }
+      expect(order.every((o) => o === "notice")).toBe(true)
+    })
+
+    it("is announced for a folder that holds one", async () => {
+      writeAgents({
+        winvm: { mcp: "full", folders: [{ path: "~", ops: ["read"] }] },
+      })
+      const { tools } = setup({
+        files,
+        notify: notify({ outcome: "shown", reason: null }),
+      })
+      await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~",
+        windows_path: "C:\\x",
+      })
+      expect(order).toEqual(["notice", "broker"])
+      expect(notices[0]?.title).toBe(
+        "AI agent on “demo”: Desktop folder, Documents folder, Downloads folder and iCloud Drive",
+      )
+    })
+
+    it("isn't announced for other folders", async () => {
+      const { tools } = setup({
+        files,
+        notify: notify({ outcome: "unavailable", reason: null }),
+      })
+      const r = await tools.call("copy_to_windows", {
+        instance: "demo",
+        mac_path: "~/work/a.txt",
+        windows_path: "C:\\x",
+      })
+      expect(text(r)).toBe("no broker in this test")
+      expect(order).toEqual(["broker"])
+    })
+  })
+
   it("say a VM's keeper must restart when it predates the file broker", async () => {
     const base = realpathSync(mkdtempSync("/tmp/wva-"))
     const p = { dir: base } as Paths
