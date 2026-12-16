@@ -613,7 +613,24 @@ export function forgetAgents(instance: string, env: Env = process.env): void {
 }
 
 const AGENTS_USAGE =
-  "usage: winvm agents [-i name] [mcp=LEVEL] [cua=LEVEL] [--json]"
+  "usage: winvm agents [-i name] [mcp=LEVEL] [cua=LEVEL] [--json] | winvm agents --check=JSON"
+
+function checkCmd(proposed: string, env: Env): number {
+  let raw: unknown
+  try {
+    raw = JSON.parse(proposed)
+  } catch {
+    console.error(`::error::--check takes the agents section as JSON`)
+    return 2
+  }
+  const policy = parsePolicy(raw, env)
+  if (typeof policy === "string") {
+    console.error(`::error::${policy}`)
+    return 1
+  }
+  console.log(JSON.stringify(policyJson(policy)))
+  return 0
+}
 
 const SOURCE_NAME: Readonly<Record<Source, string>> = {
   "built-in": "built in",
@@ -673,6 +690,8 @@ function show(
 }
 
 export function agentsCmd(args: Args, env: Env = process.env): number {
+  const proposed = args.flags.get("check")
+  if (proposed !== undefined) return checkCmd(proposed, env)
   const instance = args.flags.get("instance") ?? null
   if (instance !== null && !isValidInstanceName(instance)) {
     console.error(`::error::"${instance}" isn't an instance name`)
