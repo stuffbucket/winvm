@@ -23,13 +23,16 @@ import {
   entryMatches,
   findClaude,
   launchFor,
-  serverName,
+  legacyIn,
+  legacyInstance,
+  migrateAll,
+  SERVER,
 } from "../src/mcpcmds"
 
 const APP = "/Applications/winvm.app/Contents/MacOS/winvm"
 const L: Launch = {
   command: APP,
-  args: ["mcp", "-i", "demo"],
+  args: ["mcp"],
   env: {},
   from: "app",
 }
@@ -53,7 +56,6 @@ describe("the command a client runs", () => {
         execPath: APP,
         entry: "",
         env: {},
-        instance: "demo",
       }),
     ).toEqual(L)
     expect(
@@ -62,7 +64,6 @@ describe("the command a client runs", () => {
         execPath: "/usr/local/bin/winvm-real",
         entry: "",
         env: {},
-        instance: "a",
       }).from,
     ).toBe("cli")
     expect(
@@ -71,11 +72,10 @@ describe("the command a client runs", () => {
         execPath: "/opt/bun",
         entry: "/repo/apps/cli/src/winvm.ts",
         env: {},
-        instance: "a",
       }),
     ).toEqual({
       command: "/opt/bun",
-      args: ["/repo/apps/cli/src/winvm.ts", "mcp", "-i", "a"],
+      args: ["/repo/apps/cli/src/winvm.ts", "mcp"],
       env: {},
       from: "source",
     })
@@ -87,13 +87,12 @@ describe("the command a client runs", () => {
       execPath: APP,
       entry: "",
       env: { WINVM_HOME: "/s/home", WINVM_RUNTIME: "", OTHER: "x" },
-      instance: "a",
     })
     expect(l.env).toEqual({ WINVM_HOME: "/s/home" })
   })
 
-  it("names the server after the instance", () => {
-    expect(serverName("demo")).toBe("winvm-demo")
+  it("is one server, winvm, for every VM", () => {
+    expect(SERVER).toBe("winvm")
   })
 })
 
@@ -112,7 +111,7 @@ describe("Claude Desktop's config", () => {
   it("gains the server, keeps everything else, and is backed up first", () => {
     const f = join(dir, "claude_desktop_config.json")
     writeFileSync(f, JSON.stringify(original))
-    const r = desktopInstall(f, "winvm-demo", L, new Date(2026, 9, 28, 3, 4, 5))
+    const r = desktopInstall(f, L, new Date(2026, 9, 28, 3, 4, 5))
     expect(r.changed).toBe(true)
     expect(r.backup).toBe(`${f}.winvm-backup-20261028-030405`)
     expect(JSON.parse(readFileSync(r.backup ?? "", "utf8"))).toEqual(original)
@@ -122,9 +121,9 @@ describe("Claude Desktop's config", () => {
     expect(now.globalShortcut).toBe("Cmd+Space")
     expect(now.preferences).toEqual({ theme: "dark" })
     expect(now.mcpServers.filesystem).toEqual(original.mcpServers.filesystem)
-    expect(now.mcpServers["winvm-demo"]).toEqual({
+    expect(now.mcpServers.winvm).toEqual({
       command: APP,
-      args: ["mcp", "-i", "demo"],
+      args: ["mcp"],
     })
     expect(readdirSync(dir).filter((x) => x.endsWith(".tmp"))).toEqual([])
   })
@@ -132,10 +131,10 @@ describe("Claude Desktop's config", () => {
   it("does nothing the second time, and updates an entry that runs something else", () => {
     const f = join(dir, "claude_desktop_config.json")
     writeFileSync(f, JSON.stringify(original))
-    desktopInstall(f, "winvm-demo", L)
+    desktopInstall(f, L)
     const after = readFileSync(f, "utf8")
-    const again = desktopInstall(f, "winvm-demo", L)
-    expect(again).toEqual({ changed: false, backup: null })
+    const again = desktopInstall(f, L)
+    expect(again).toEqual({ changed: false, backup: null, removed: [] })
     expect(readFileSync(f, "utf8")).toBe(after)
     expect(backups().length).toBe(1)
 
@@ -144,33 +143,28 @@ describe("Claude Desktop's config", () => {
       command: "/Users/x/winvm",
       env: { WINVM_HOME: "/h" },
     }
-    const upd = desktopInstall(
-      f,
-      "winvm-demo",
-      moved,
-      new Date(2026, 9, 28, 9, 0, 0),
-    )
+    const upd = desktopInstall(f, moved, new Date(2026, 9, 28, 9, 0, 0))
     expect(upd.changed).toBe(true)
     expect(
       (
         JSON.parse(readFileSync(f, "utf8")) as {
           mcpServers: Record<string, unknown>
         }
-      ).mcpServers["winvm-demo"],
+      ).mcpServers.winvm,
     ).toEqual({
       command: "/Users/x/winvm",
-      args: ["mcp", "-i", "demo"],
+      args: ["mcp"],
       env: { WINVM_HOME: "/h" },
     })
   })
 
   it("is created when missing (nothing to back up), and the folder is made by Desktop, not us", () => {
     const f = join(dir, "claude_desktop_config.json")
-    const r = desktopInstall(f, "winvm-demo", L)
-    expect(r).toEqual({ changed: true, backup: null })
+    const r = desktopInstall(f, L)
+    expect(r).toEqual({ changed: true, backup: null, removed: [] })
     expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({
       mcpServers: {
-        "winvm-demo": { command: APP, args: ["mcp", "-i", "demo"] },
+        winvm: { command: APP, args: ["mcp"] },
       },
     })
   })
@@ -180,7 +174,7 @@ describe("Claude Desktop's config", () => {
     writeFileSync(real, JSON.stringify(original), { mode: 0o600 })
     const link = join(dir, "claude_desktop_config.json")
     symlinkSync(real, link)
-    desktopInstall(link, "winvm-demo", L)
+    desktopInstall(link, L)
     expect(statSync(link, { throwIfNoEntry: true }).isFile()).toBe(true)
     expect(existsSync(link)).toBe(true)
     expect(
@@ -188,7 +182,7 @@ describe("Claude Desktop's config", () => {
         JSON.parse(readFileSync(real, "utf8")) as {
           mcpServers: Record<string, unknown>
         }
-      ).mcpServers["winvm-demo"],
+      ).mcpServers.winvm,
     ).toBeDefined()
     expect(statSync(real).mode & 0o777).toBe(0o600)
     expect(
@@ -199,7 +193,7 @@ describe("Claude Desktop's config", () => {
   it("leaves a file that isn't valid JSON alone", () => {
     const f = join(dir, "claude_desktop_config.json")
     writeFileSync(f, "{ broken")
-    expect(() => desktopInstall(f, "winvm-demo", L)).toThrow("isn't valid JSON")
+    expect(() => desktopInstall(f, L)).toThrow("isn't valid JSON")
     expect(readFileSync(f, "utf8")).toBe("{ broken")
     expect(backups()).toEqual([])
   })
@@ -207,67 +201,69 @@ describe("Claude Desktop's config", () => {
   it("loses only the server on uninstall, and twice is harmless", () => {
     const f = join(dir, "claude_desktop_config.json")
     writeFileSync(f, JSON.stringify(original))
-    desktopInstall(f, "winvm-demo", L)
-    const r = desktopUninstall(f, "winvm-demo")
+    desktopInstall(f, L)
+    const r = desktopUninstall(f)
     expect(r.changed).toBe(true)
     expect(JSON.parse(readFileSync(f, "utf8"))).toEqual(original)
-    expect(desktopUninstall(f, "winvm-demo")).toEqual({
+    expect(desktopUninstall(f)).toEqual({
       changed: false,
       backup: null,
+      removed: [],
     })
-    expect(desktopUninstall(join(dir, "missing.json"), "winvm-demo")).toEqual({
+    expect(desktopUninstall(join(dir, "missing.json"))).toEqual({
       changed: false,
       backup: null,
+      removed: [],
     })
   })
 })
 
-describe("Claude Code", () => {
-  function fakeClaude(config: string): {
-    run: (argv: readonly string[]) => Ran
-    calls: string[][]
-  } {
-    const calls: string[][] = []
-    const run = (argv: readonly string[]): Ran => {
-      calls.push([...argv])
-      const o = existsSync(config)
-        ? (JSON.parse(readFileSync(config, "utf8")) as {
-            mcpServers?: Record<string, unknown>
-          })
-        : {}
-      const servers = o.mcpServers ?? {}
-      if (argv[1] === "add") {
-        const name = argv[4] ?? ""
-        if (name in servers)
-          return {
-            code: 1,
-            stdout: "",
-            stderr: `MCP server ${name} already exists in user config`,
-          }
-        const dd = argv.indexOf("--")
-        const env: Record<string, string> = {}
-        for (let i = 5; i < dd; i += 2) {
-          const [k, v] = (argv[i + 1] ?? "").split("=")
-          env[k ?? ""] = v ?? ""
+function fakeClaude(config: string): {
+  run: (argv: readonly string[]) => Ran
+  calls: string[][]
+} {
+  const calls: string[][] = []
+  const run = (argv: readonly string[]): Ran => {
+    calls.push([...argv])
+    const o = existsSync(config)
+      ? (JSON.parse(readFileSync(config, "utf8")) as {
+          mcpServers?: Record<string, unknown>
+        })
+      : {}
+    const servers = o.mcpServers ?? {}
+    if (argv[1] === "add") {
+      const name = argv[4] ?? ""
+      if (name in servers)
+        return {
+          code: 1,
+          stdout: "",
+          stderr: `MCP server ${name} already exists in user config`,
         }
-        servers[name] = {
-          type: "stdio",
-          command: argv[dd + 1],
-          args: argv.slice(dd + 2),
-          env,
-        }
-      } else if (argv[1] === "remove") {
-        const name = argv[4] ?? ""
-        if (!(name in servers))
-          return { code: 1, stdout: "", stderr: "No MCP server" }
-        delete servers[name]
+      const dd = argv.indexOf("--")
+      const env: Record<string, string> = {}
+      for (let i = 5; i < dd; i += 2) {
+        const [k, v] = (argv[i + 1] ?? "").split("=")
+        env[k ?? ""] = v ?? ""
       }
-      writeFileSync(config, JSON.stringify({ ...o, mcpServers: servers }))
-      return { code: 0, stdout: "", stderr: "" }
+      servers[name] = {
+        type: "stdio",
+        command: argv[dd + 1],
+        args: argv.slice(dd + 2),
+        env,
+      }
+    } else if (argv[1] === "remove") {
+      const name = argv[4] ?? ""
+      if (!(name in servers))
+        return { code: 1, stdout: "", stderr: "No MCP server" }
+      delete servers[name]
     }
-    return { run, calls }
+    writeFileSync(config, JSON.stringify({ ...o, mcpServers: servers }))
+    return { code: 0, stdout: "", stderr: "" }
   }
+  return { run, calls }
+}
 
+describe("Claude Code", () => {
   it("adds the server in the user scope, once, and replaces one that runs something else", () => {
     const config = join(dir, ".claude.json")
     writeFileSync(
@@ -276,7 +272,7 @@ describe("Claude Code", () => {
     )
     const c = fakeClaude(config)
     const withEnv: Launch = { ...L, env: { WINVM_HOME: "/h" } }
-    expect(codeInstall(c.run, config, "winvm-demo", withEnv)).toEqual({
+    expect(codeInstall(c.run, config, withEnv)).toMatchObject({
       changed: true,
     })
     expect(c.calls).toEqual([
@@ -285,21 +281,19 @@ describe("Claude Code", () => {
         "add",
         "-s",
         "user",
-        "winvm-demo",
+        "winvm",
         "-e",
         "WINVM_HOME=/h",
         "--",
         APP,
         "mcp",
-        "-i",
-        "demo",
       ],
     ])
-    expect(codeInstall(c.run, config, "winvm-demo", withEnv)).toEqual({
+    expect(codeInstall(c.run, config, withEnv)).toMatchObject({
       changed: false,
     })
     expect(c.calls.length).toBe(1)
-    expect(codeInstall(c.run, config, "winvm-demo", L)).toEqual({
+    expect(codeInstall(c.run, config, L)).toMatchObject({
       changed: true,
     })
     expect(c.calls.slice(1).map((a) => a[1])).toEqual(["remove", "add"])
@@ -308,13 +302,13 @@ describe("Claude Code", () => {
         mcpServers: Record<string, unknown>
       }
     ).mcpServers
-    expect(Object.keys(servers).sort()).toEqual(["other", "winvm-demo"])
-    expect(entryMatches(servers["winvm-demo"] as never, L)).toBe(true)
+    expect(Object.keys(servers).sort()).toEqual(["other", "winvm"])
+    expect(entryMatches(servers.winvm as never, L)).toBe(true)
 
-    expect(codeUninstall(c.run, config, "winvm-demo")).toEqual({
+    expect(codeUninstall(c.run, config)).toMatchObject({
       changed: true,
     })
-    expect(codeUninstall(c.run, config, "winvm-demo")).toEqual({
+    expect(codeUninstall(c.run, config)).toMatchObject({
       changed: false,
     })
   })
@@ -322,7 +316,7 @@ describe("Claude Code", () => {
   it("surfaces what claude said when it fails", () => {
     const config = join(dir, ".claude.json")
     const run = (): Ran => ({ code: 1, stdout: "", stderr: "nope\n" })
-    expect(() => codeInstall(run, config, "winvm-demo", L)).toThrow(
+    expect(() => codeInstall(run, config, L)).toThrow(
       "claude mcp add failed: nope",
     )
   })
@@ -342,5 +336,204 @@ describe("Claude Code", () => {
     expect(
       codeConfigPath({ HOME: "/Users/x", CLAUDE_CONFIG_DIR: "/cfg" }),
     ).toBe("/cfg/.claude.json")
+  })
+})
+
+describe("replacing winvm-<name> servers with winvm", () => {
+  const legacy = (instance: string): Record<string, unknown> => ({
+    command: APP,
+    args: ["mcp", "-i", instance],
+  })
+  const foreign = { command: "npx", args: ["-y", "winvm-notes-server"] }
+  const config = (): string => join(dir, "config.json")
+  const servers = (): Record<string, unknown> =>
+    (
+      JSON.parse(readFileSync(config(), "utf8")) as {
+        mcpServers: Record<string, unknown>
+      }
+    ).mcpServers
+  const seed = (): void => {
+    writeFileSync(
+      config(),
+      JSON.stringify({
+        userID: "u",
+        mcpServers: {
+          "winvm-demo": legacy("demo"),
+          "winvm-ui": legacy("ui"),
+          "winvm-notes": foreign,
+          filesystem: { command: "npx", args: ["fs"] },
+        },
+      }),
+    )
+  }
+
+  it("knows winvm's own old registrations by their command", () => {
+    expect(legacyInstance("winvm-demo", legacy("demo"))).toBe("demo")
+    expect(
+      legacyInstance("winvm-x", {
+        type: "stdio",
+        command: "/opt/bun",
+        args: ["/repo/apps/cli/src/winvm.ts", "mcp", "-i", "x"],
+      }),
+    ).toBe("x")
+    expect(legacyInstance("winvm-notes", foreign)).toBeNull()
+    expect(
+      legacyInstance("winvm-demo", {
+        command: "/usr/bin/other",
+        args: ["mcp", "-i", "demo"],
+      }),
+    ).toBeNull()
+    expect(legacyInstance("winvm-demo", legacy("ui"))).toBeNull()
+    expect(legacyInstance("winvm", { command: APP, args: ["mcp"] })).toBeNull()
+    expect(legacyInstance("demo", legacy("demo"))).toBeNull()
+    expect(legacyInstance("winvm-demo", { command: APP })).toBeNull()
+  })
+
+  it("rewrites Claude Desktop's config once: winvm in, winvm's old entries out, the rest kept", () => {
+    seed()
+    const r = desktopInstall(config(), L, new Date(2026, 11, 15, 1, 2, 3))
+    expect(r).toEqual({
+      changed: true,
+      backup: `${config()}.winvm-backup-20261215-010203`,
+      removed: ["winvm-demo", "winvm-ui"],
+    })
+    expect(Object.keys(servers()).sort()).toEqual([
+      "filesystem",
+      "winvm",
+      "winvm-notes",
+    ])
+    expect(servers().winvm).toEqual({ command: APP, args: ["mcp"] })
+    expect(servers()["winvm-notes"]).toEqual(foreign)
+    const after = readFileSync(config(), "utf8")
+    expect(desktopInstall(config(), L)).toEqual({
+      changed: false,
+      backup: null,
+      removed: [],
+    })
+    expect(readFileSync(config(), "utf8")).toBe(after)
+    expect(legacyIn(config())).toEqual([])
+  })
+
+  it("removes an old entry that comes back even when winvm is already current", () => {
+    writeFileSync(
+      config(),
+      JSON.stringify({
+        mcpServers: {
+          winvm: { command: APP, args: ["mcp"] },
+          "winvm-demo": legacy("demo"),
+        },
+      }),
+    )
+    expect(desktopInstall(config(), L).removed).toEqual(["winvm-demo"])
+    expect(Object.keys(servers())).toEqual(["winvm"])
+  })
+
+  it("uninstalls winvm and its old entries from Claude Desktop, and nothing else", () => {
+    seed()
+    desktopInstall(config(), L)
+    writeFileSync(
+      config(),
+      JSON.stringify({
+        mcpServers: { ...servers(), "winvm-pi": legacy("pi") },
+      }),
+    )
+    expect(desktopUninstall(config()).removed).toEqual(["winvm", "winvm-pi"])
+    expect(Object.keys(servers()).sort()).toEqual(["filesystem", "winvm-notes"])
+  })
+
+  it("adds winvm to Claude Code before removing the old entries, and a rerun does nothing", () => {
+    seed()
+    const c = fakeClaude(config())
+    expect(codeInstall(c.run, config(), L)).toEqual({
+      changed: true,
+      backup: null,
+      removed: ["winvm-demo", "winvm-ui"],
+    })
+    expect(c.calls.map((a) => `${a[1] ?? ""} ${a[4] ?? ""}`)).toEqual([
+      "add winvm",
+      "remove winvm-demo",
+      "remove winvm-ui",
+    ])
+    expect(Object.keys(servers()).sort()).toEqual([
+      "filesystem",
+      "winvm",
+      "winvm-notes",
+    ])
+    expect(codeInstall(c.run, config(), L)).toEqual({
+      changed: false,
+      backup: null,
+      removed: [],
+    })
+    expect(c.calls).toHaveLength(3)
+  })
+
+  it("leaves every old entry in place when adding winvm fails, and finishes on a retry after a failed removal", () => {
+    seed()
+    const c = fakeClaude(config())
+    const refuse =
+      (what: string) =>
+      (argv: readonly string[]): Ran =>
+        `${argv[1] ?? ""} ${argv[4] ?? ""}` === what
+          ? { code: 1, stdout: "", stderr: "busy" }
+          : c.run(argv)
+    expect(() => codeInstall(refuse("add winvm"), config(), L)).toThrow(
+      "claude mcp add failed: busy",
+    )
+    expect(legacyIn(config())).toEqual(["winvm-demo", "winvm-ui"])
+    expect(servers().winvm).toBeUndefined()
+
+    expect(() => codeInstall(refuse("remove winvm-ui"), config(), L)).toThrow(
+      "claude mcp remove winvm-ui failed: busy",
+    )
+    expect(Object.keys(servers()).sort()).toEqual([
+      "filesystem",
+      "winvm",
+      "winvm-notes",
+      "winvm-ui",
+    ])
+    c.calls.length = 0
+    expect(codeInstall(c.run, config(), L).removed).toEqual(["winvm-ui"])
+    expect(c.calls.map((a) => a[1])).toEqual(["remove"])
+    expect(Object.keys(servers()).sort()).toEqual([
+      "filesystem",
+      "winvm",
+      "winvm-notes",
+    ])
+  })
+
+  it("migrates only the clients that have old entries, and reports a failure without stopping the others", () => {
+    const installed: string[] = []
+    expect(
+      migrateAll(
+        (id) => (id === "claude-desktop" ? ["winvm-demo"] : []),
+        (id) => {
+          installed.push(id)
+          return ["winvm-demo"]
+        },
+      ),
+    ).toEqual([
+      { client: "claude-desktop", removed: ["winvm-demo"], error: null },
+    ])
+    expect(installed).toEqual(["claude-desktop"])
+    expect(
+      migrateAll(
+        () => ["winvm-demo"],
+        (id) => {
+          if (id === "claude-code") throw new Error("claude wasn't found")
+          return ["winvm-demo"]
+        },
+      ),
+    ).toEqual([
+      { client: "claude-code", removed: [], error: "claude wasn't found" },
+      { client: "claude-desktop", removed: ["winvm-demo"], error: null },
+    ])
+    expect(
+      migrateAll(
+        () => [],
+        () => {
+          throw new Error("not called")
+        },
+      ),
+    ).toEqual([])
   })
 })

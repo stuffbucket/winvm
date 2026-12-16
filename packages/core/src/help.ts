@@ -599,18 +599,23 @@ const GROUPS: readonly Group[] = [
     entries: [
       {
         name: "mcp",
-        summary: "the guest as an MCP server for Claude",
+        summary: "your VMs as one MCP server for Claude",
         usage: [
-          "mcp [-i name]",
-          "mcp serve [-i name] [--port 4241]",
-          "mcp install|uninstall claude-code|claude-desktop [-i name] [--json]",
-          "mcp status [-i name] [--json]",
+          "mcp",
+          "mcp serve -i name [--port 4241]",
+          "mcp install|uninstall claude-code|claude-desktop [--json]",
+          "mcp migrate [--json]",
+          "mcp status [--json]",
         ],
         commands: [
-          ["(none)", "the MCP server on stdio (what Claude starts)"],
-          ["serve", "Streamable HTTP on 127.0.0.1"],
+          [
+            "(none)",
+            "the MCP server on stdio for every VM (what Claude starts)",
+          ],
+          ["serve", "Streamable HTTP on 127.0.0.1, for one VM"],
           ["install", "add it to Claude Code or Claude Desktop"],
           ["uninstall", "take it out again"],
+          ["migrate", "replace old winvm-<name> servers with winvm"],
           ["status", "whether Claude Code and Claude Desktop have it"],
         ],
       },

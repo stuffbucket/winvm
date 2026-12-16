@@ -15,17 +15,17 @@ import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
 
 import type { Args } from "./args"
-import { instanceName } from "./args"
 import * as mcp from "./mcp"
 import { serveHttp } from "./mcphttp"
-import { cliEntry, readMeta } from "./paths"
+import { cliEntry } from "./paths"
 
 export const USAGE =
-  "usage: winvm mcp [-i name]                       the MCP server on stdio (what Claude starts)\n" +
-  "       winvm mcp serve [-i name] [--port 4241]   Streamable HTTP on localhost\n" +
-  "       winvm mcp install claude-code|claude-desktop [-i name] [--json]\n" +
-  "       winvm mcp uninstall claude-code|claude-desktop [-i name] [--json]\n" +
-  "       winvm mcp status [-i name] [--json]"
+  "usage: winvm mcp                                the MCP server on stdio for every VM (what Claude starts)\n" +
+  "       winvm mcp serve -i name [--port 4241]    Streamable HTTP on localhost, for one VM\n" +
+  "       winvm mcp install claude-code|claude-desktop [--json]\n" +
+  "       winvm mcp uninstall claude-code|claude-desktop [--json]\n" +
+  "       winvm mcp migrate [--json]                replace old winvm-<name> servers with winvm\n" +
+  "       winvm mcp status [--json]"
 
 export const CLIENTS = ["claude-code", "claude-desktop"] as const
 export type ClientId = (typeof CLIENTS)[number]
@@ -34,7 +34,7 @@ const CLIENT_NAMES: Readonly<Record<ClientId, string>> = {
   "claude-desktop": "Claude Desktop",
 }
 
-export const serverName = (instance: string): string => `winvm-${instance}`
+export const SERVER = "winvm"
 
 export type From = "app" | "cli" | "source"
 
@@ -58,14 +58,13 @@ export function launchFor(o: {
   readonly execPath: string
   readonly entry: string
   readonly env: Readonly<Record<string, string | undefined>>
-  readonly instance: string
 }): Launch {
   const env: Record<string, string> = {}
   for (const k of ["WINVM_HOME", "WINVM_RUNTIME"]) {
     const v = o.env[k]
     if (v !== undefined && v !== "") env[k] = resolve(v)
   }
-  const tail = ["mcp", "-i", o.instance]
+  const tail = ["mcp"]
   if (o.compiled) {
     return {
       command: o.execPath,
@@ -77,14 +76,13 @@ export function launchFor(o: {
   return { command: o.execPath, args: [o.entry, ...tail], env, from: "source" }
 }
 
-export function launch(instance: string): Launch {
+export function launch(): Launch {
   const compiled = import.meta.path.startsWith("/$bunfs/")
   return launchFor({
     compiled,
     execPath: realpath(process.execPath),
     entry: compiled ? "" : realpath(cliEntry()),
     env: process.env,
-    instance,
   })
 }
 
@@ -183,6 +181,33 @@ export function entryMatches(e: Entry | undefined, l: Launch): boolean {
 
 const servers = (o: Json): Json => (isObject(o.mcpServers) ? o.mcpServers : {})
 
+export function legacyInstance(name: string, e: unknown): string | null {
+  const instance = /^winvm-(.+)$/.exec(name)?.[1]
+  if (instance === undefined || !isObject(e) || !Array.isArray(e.args))
+    return null
+  const args: readonly unknown[] = e.args
+  const at = args.indexOf("mcp")
+  if (at < 0 || at > 1 || args[at + 1] !== "-i" || args[at + 2] !== instance)
+    return null
+  const program = at === 0 ? e.command : args[0]
+  return typeof program === "string" && /(^|\/)winvm(\.ts)?$/.test(program)
+    ? instance
+    : null
+}
+
+const legacyNames = (o: Json): string[] =>
+  Object.entries(servers(o))
+    .filter(([name, e]) => legacyInstance(name, e) !== null)
+    .map(([name]) => name)
+
+export const legacyIn = (config: string): string[] => {
+  try {
+    return legacyNames(readJsonObject(config))
+  } catch {
+    return []
+  }
+}
+
 export const desktopConfigPath = (
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string =>
@@ -200,46 +225,61 @@ const desktopAvailable = (config: string): boolean =>
   existsSync("/Applications/Claude.app") ||
   existsSync(join(homedir(), "Applications", "Claude.app"))
 
+export interface Changed {
+  readonly changed: boolean
+  readonly backup: string | null
+  readonly removed: readonly string[]
+}
+
 export function desktopInstall(
   config: string,
-  name: string,
   l: Launch,
   now = new Date(),
-): { changed: boolean; backup: string | null } {
-  return editJsonFile(
+): Changed {
+  let removed: string[] = []
+  const r = editJsonFile(
     config,
     (o) => {
       const s = servers(o)
-      if (entryMatches(s[name] as Entry | undefined, l)) return false
-      s[name] = {
+      removed = legacyNames(o)
+      if (
+        entryMatches(s[SERVER] as Entry | undefined, l) &&
+        removed.length === 0
+      )
+        return false
+      s[SERVER] = {
         command: l.command,
         args: [...l.args],
         ...(Object.keys(l.env).length > 0 ? { env: { ...l.env } } : {}),
       }
+      for (const name of removed) delete s[name]
       o.mcpServers = s
       return true
     },
     now,
   )
+  return { ...r, removed: r.changed ? removed : [] }
 }
 
-export function desktopUninstall(
-  config: string,
-  name: string,
-  now = new Date(),
-): { changed: boolean; backup: string | null } {
-  if (!existsSync(config)) return { changed: false, backup: null }
-  return editJsonFile(
+export function desktopUninstall(config: string, now = new Date()): Changed {
+  if (!existsSync(config)) return { changed: false, backup: null, removed: [] }
+  let removed: string[] = []
+  const r = editJsonFile(
     config,
     (o) => {
       const s = servers(o)
-      if (!Object.hasOwn(s, name)) return false
-      delete s[name]
+      removed = [
+        ...(Object.hasOwn(s, SERVER) ? [SERVER] : []),
+        ...legacyNames(o),
+      ]
+      if (removed.length === 0) return false
+      for (const name of removed) delete s[name]
       o.mcpServers = s
       return true
     },
     now,
   )
+  return { ...r, removed: r.changed ? removed : [] }
 }
 
 export const codeConfigPath = (
@@ -325,50 +365,46 @@ export const entryIn = (config: string, name: string): Entry | undefined => {
   }
 }
 
-export function codeInstall(
-  run: Runner,
-  config: string,
-  name: string,
-  l: Launch,
-): { changed: boolean } {
-  const have = entryIn(config, name)
-  if (entryMatches(have, l)) return { changed: false }
-  if (have !== undefined) {
-    const r = run(["mcp", "remove", "-s", "user", name])
-    if (r.code !== 0)
-      throw new Error(
-        `claude mcp remove failed: ${(r.stderr || r.stdout).trim()}`,
-      )
-  }
-  const env = Object.entries(l.env).flatMap(([k, v]) => ["-e", `${k}=${v}`])
-  const r = run([
-    "mcp",
-    "add",
-    "-s",
-    "user",
-    name,
-    ...env,
-    "--",
-    l.command,
-    ...l.args,
-  ])
-  if (r.code !== 0)
-    throw new Error(`claude mcp add failed: ${(r.stderr || r.stdout).trim()}`)
-  return { changed: true }
-}
-
-export function codeUninstall(
-  run: Runner,
-  config: string,
-  name: string,
-): { changed: boolean } {
-  if (entryIn(config, name) === undefined) return { changed: false }
+const codeRemove = (run: Runner, name: string): void => {
   const r = run(["mcp", "remove", "-s", "user", name])
   if (r.code !== 0)
     throw new Error(
-      `claude mcp remove failed: ${(r.stderr || r.stdout).trim()}`,
+      `claude mcp remove ${name} failed: ${(r.stderr || r.stdout).trim()}`,
     )
-  return { changed: true }
+}
+
+export function codeInstall(run: Runner, config: string, l: Launch): Changed {
+  const have = entryIn(config, SERVER)
+  const added = !entryMatches(have, l)
+  if (added) {
+    if (have !== undefined) codeRemove(run, SERVER)
+    const env = Object.entries(l.env).flatMap(([k, v]) => ["-e", `${k}=${v}`])
+    const r = run([
+      "mcp",
+      "add",
+      "-s",
+      "user",
+      SERVER,
+      ...env,
+      "--",
+      l.command,
+      ...l.args,
+    ])
+    if (r.code !== 0)
+      throw new Error(`claude mcp add failed: ${(r.stderr || r.stdout).trim()}`)
+  }
+  const removed = legacyIn(config)
+  for (const name of removed) codeRemove(run, name)
+  return { changed: added || removed.length > 0, backup: null, removed }
+}
+
+export function codeUninstall(run: Runner, config: string): Changed {
+  const removed = [
+    ...(entryIn(config, SERVER) === undefined ? [] : [SERVER]),
+    ...legacyIn(config),
+  ]
+  for (const name of removed) codeRemove(run, name)
+  return { changed: removed.length > 0, backup: null, removed }
 }
 
 export interface ClientStatus {
@@ -378,36 +414,28 @@ export interface ClientStatus {
   readonly added: boolean
   readonly current: boolean
   readonly config: string
+  readonly legacy: readonly string[]
 }
 
 export function clientStatus(
   id: ClientId,
-  instance: string,
   l: Launch,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ClientStatus {
-  const name = serverName(instance)
-  if (id === "claude-code") {
-    const config = codeConfigPath(env)
-    const e = entryIn(config, name)
-    return {
-      id,
-      name: CLIENT_NAMES[id],
-      available: findClaude(env) !== null,
-      added: e !== undefined,
-      current: entryMatches(e, l),
-      config,
-    }
-  }
-  const config = desktopConfigPath(env)
-  const e = entryIn(config, name)
+  const config =
+    id === "claude-code" ? codeConfigPath(env) : desktopConfigPath(env)
+  const e = entryIn(config, SERVER)
   return {
     id,
     name: CLIENT_NAMES[id],
-    available: desktopAvailable(config),
+    available:
+      id === "claude-code"
+        ? findClaude(env) !== null
+        : desktopAvailable(config),
     added: e !== undefined,
     current: entryMatches(e, l),
     config,
+    legacy: legacyIn(config),
   }
 }
 
@@ -429,68 +457,64 @@ function failed(json: boolean, error: string): number {
   return 1
 }
 
+const APPROVALS =
+  "Claude Code asks again before winvm's tools run: approvals given to the old winvm-<name> servers don't carry over."
+
+function apply(
+  id: ClientId,
+  verb: "install" | "uninstall",
+  l: Launch,
+): Changed & { readonly config: string } {
+  if (id === "claude-desktop") {
+    const config = desktopConfigPath()
+    return {
+      ...(verb === "install"
+        ? desktopInstall(config, l)
+        : desktopUninstall(config)),
+      config,
+    }
+  }
+  const config = codeConfigPath()
+  const claude = findClaude()
+  if (claude === null) {
+    if (
+      verb === "uninstall" &&
+      entryIn(config, SERVER) === undefined &&
+      legacyIn(config).length === 0
+    )
+      return { changed: false, backup: null, removed: [], config }
+    throw new Error(
+      "Claude Code's `claude` command wasn't found. Install Claude Code, or set WINVM_CLAUDE to its path.",
+    )
+  }
+  const run = runnerFor(claude)
+  return {
+    ...(verb === "install"
+      ? codeInstall(run, config, l)
+      : codeUninstall(run, config)),
+    config,
+  }
+}
+
 function change(args: Args, verb: "install" | "uninstall"): number {
   const json = args.flags.has("json")
   const client = positionals(args)[1]
   if (client === undefined || !(CLIENTS as readonly string[]).includes(client))
     return failed(
       json,
-      `say which: winvm mcp ${verb} claude-code|claude-desktop [-i name]`,
+      `say which: winvm mcp ${verb} claude-code|claude-desktop`,
     )
   const id = client as ClientId
-  const instance = instanceName(args)
-  if (verb === "install" && readMeta(instance) === null)
-    return failed(json, `there is no winvm instance named "${instance}"`)
-  const name = serverName(instance)
-  const l = launch(instance)
+  const l = launch()
   try {
-    let changed: boolean
-    let backup: string | null = null
-    let config: string
-    if (id === "claude-code") {
-      const claude = findClaude()
-      config = codeConfigPath()
-      if (claude === null) {
-        if (verb === "uninstall" && entryIn(config, name) === undefined)
-          return report(
-            json,
-            {
-              ok: true,
-              client: id,
-              server: name,
-              changed: false,
-              config,
-              backup: null,
-              restart: false,
-            },
-            `${name} isn't in Claude Code`,
-          )
-        return failed(
-          json,
-          "Claude Code's `claude` command wasn't found. Install Claude Code, or set WINVM_CLAUDE to its path.",
-        )
-      }
-      const run = runnerFor(claude)
-      changed = (
-        verb === "install"
-          ? codeInstall(run, config, name, l)
-          : codeUninstall(run, config, name)
-      ).changed
-    } else {
-      config = desktopConfigPath()
-      const r =
-        verb === "install"
-          ? desktopInstall(config, name, l)
-          : desktopUninstall(config, name)
-      changed = r.changed
-      backup = r.backup
-    }
+    const { changed, backup, removed, config } = apply(id, verb, l)
     const restart = id === "claude-desktop" && changed
     const body = {
       ok: true,
       client: id,
-      server: name,
+      server: SERVER,
       changed,
+      removed,
       config,
       backup,
       restart,
@@ -504,16 +528,20 @@ function change(args: Args, verb: "install" | "uninstall"): number {
     if (verb === "install") {
       lines.push(
         changed
-          ? `Added ${name} to ${who}${id === "claude-code" ? " (user scope, every project)" : ""}.`
-          : `${name} is already in ${who}.`,
+          ? `Added ${SERVER} to ${who}${id === "claude-code" ? " (user scope, every project)" : ""}.`
+          : `${SERVER} is already in ${who}.`,
       )
       lines.push(`  runs: ${commandLine(l)}`)
       lines.push(
         `  (${FROM_NOTE[l.from]}${Object.keys(l.env).length > 0 ? `; with ${Object.keys(l.env).join(", ")}` : ""})`,
       )
+      if (removed.length > 0) lines.push(`  replaced: ${removed.join(", ")}`)
+      if (removed.length > 0 && id === "claude-code") lines.push(APPROVALS)
     } else {
       lines.push(
-        changed ? `Removed ${name} from ${who}.` : `${name} isn't in ${who}.`,
+        changed
+          ? `Removed ${removed.join(", ")} from ${who}.`
+          : `${SERVER} isn't in ${who}.`,
       )
     }
     lines.push(`  config: ${config}`)
@@ -528,31 +556,81 @@ function change(args: Args, verb: "install" | "uninstall"): number {
   }
 }
 
+export interface Migrated {
+  readonly client: ClientId
+  readonly removed: readonly string[]
+  readonly error: string | null
+}
+
+export function migrateAll(
+  legacy: (id: ClientId) => readonly string[],
+  install: (id: ClientId) => readonly string[],
+): Migrated[] {
+  return CLIENTS.flatMap((client): Migrated[] => {
+    if (legacy(client).length === 0) return []
+    try {
+      return [{ client, removed: install(client), error: null }]
+    } catch (error) {
+      return [
+        {
+          client,
+          removed: [],
+          error: error instanceof Error ? error.message : String(error),
+        },
+      ]
+    }
+  })
+}
+
+function migrate(args: Args): number {
+  const l = launch()
+  const results = migrateAll(
+    (id) =>
+      legacyIn(id === "claude-code" ? codeConfigPath() : desktopConfigPath()),
+    (id) => apply(id, "install", l).removed,
+  )
+  const ok = results.every((r) => r.error === null)
+  const lines =
+    results.length === 0
+      ? ["Nothing to migrate: no winvm-<name> servers are registered."]
+      : results.map((r) =>
+          r.error === null
+            ? `${CLIENT_NAMES[r.client]}: replaced ${r.removed.join(", ")} with ${SERVER}.`
+            : `${CLIENT_NAMES[r.client]}: ${r.error}`,
+        )
+  if (results.some((r) => r.client === "claude-code" && r.error === null))
+    lines.push(APPROVALS)
+  if (args.flags.has("json"))
+    console.log(JSON.stringify({ ok, server: SERVER, clients: results }))
+  else console.log(lines.join("\n"))
+  return ok ? 0 : 1
+}
+
 function status(args: Args): number {
-  const instance = instanceName(args)
-  const l = launch(instance)
-  const clients = CLIENTS.map((id) => clientStatus(id, instance, l))
+  const l = launch()
+  const clients = CLIENTS.map((id) => clientStatus(id, l))
   const body = {
-    instance,
-    server: serverName(instance),
+    server: SERVER,
     command: l.command,
     args: l.args,
     env: l.env,
     from: l.from,
     clients,
   }
-  const lines = [
-    `${serverName(instance)} runs: ${commandLine(l)}  (${FROM_NOTE[l.from]})`,
-  ]
+  const lines = [`${SERVER} runs: ${commandLine(l)}  (${FROM_NOTE[l.from]})`]
   for (const c of clients) {
     const state = !c.available
       ? "not installed on this Mac"
       : !c.added
-        ? `not added; winvm mcp install ${c.id} -i ${instance}`
+        ? `not added; winvm mcp install ${c.id}`
         : c.current
           ? "added"
-          : `added, but runs another winvm; winvm mcp install ${c.id} -i ${instance} updates it`
+          : `added, but runs another winvm; winvm mcp install ${c.id} updates it`
     lines.push(`  ${c.name.padEnd(15)} ${state}`)
+    if (c.legacy.length > 0)
+      lines.push(
+        `  ${"".padEnd(15)} outdated: ${c.legacy.join(", ")}; winvm mcp install ${c.id} replaces them`,
+      )
   }
   return report(args.flags.has("json"), body, lines.join("\n"))
 }
@@ -562,6 +640,7 @@ export async function mcpCmd(args: Args): Promise<number> {
   if (verb === undefined) return await mcp.serve(args)
   if (verb === "serve") return await serveHttp(args)
   if (verb === "install" || verb === "uninstall") return change(args, verb)
+  if (verb === "migrate") return migrate(args)
   if (verb === "status") return status(args)
   console.error(USAGE)
   return 2
