@@ -7,6 +7,7 @@ import {
   expect,
   it,
 } from "bun:test"
+import { once } from "node:events"
 import {
   mkdirSync,
   mkdtempSync,
@@ -16,6 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
+import { connect } from "node:net"
 import { resolve } from "node:path"
 
 import {
@@ -27,7 +29,7 @@ import {
   type Target,
   writeFile,
 } from "../src/filebroker"
-import { keeperEnv } from "../src/keeper"
+import { KEEPER_PROTOCOL, keeperEnv } from "../src/keeper"
 import { settingsPath } from "../src/settings"
 import { type Broker, brokerUsable, startBroker } from "./fakes/broker"
 
@@ -186,6 +188,58 @@ describe.skipIf(!brokerUsable)(
       }
       expect(digest(Buffer.concat(parts))).toBe(digest(bytes))
     }, 30_000)
+
+    it("lets a client that reads late see every refusal instead of a reset", async () => {
+      const late = async (header: string | Uint8Array): Promise<string> => {
+        const s = connect(socket)
+        let failed = ""
+        s.on("error", (e: NodeJS.ErrnoException) => {
+          failed = `error ${String(e.code)}`
+        })
+        await once(s, "connect")
+        s.write(header)
+        s.pause()
+        await Bun.sleep(300)
+        if (failed !== "") return failed
+        const got = new Promise<string>((done) => {
+          let text = ""
+          s.on("data", (d: Buffer) => (text += d.toString()))
+          s.on("close", () => {
+            done(failed === "" ? text : failed)
+          })
+        })
+        s.resume()
+        return await got
+      }
+      const code = (answer: string): unknown =>
+        answer.startsWith("{")
+          ? (JSON.parse(answer) as { code?: unknown }).code
+          : answer
+      expect(code(await late(new Uint8Array(100 * 1024).fill(120)))).toBe(
+        "bad-request",
+      )
+      const held = await Promise.all(
+        Array.from({ length: 16 }, async (_, i) => {
+          const s = connect(socket)
+          s.write(
+            `${JSON.stringify({ protocol: KEEPER_PROTOCOL, op: "write", root: "transfer", path: `held${String(i)}`, size: 1 })}\n`,
+          )
+          await once(s, "data")
+          return s
+        }),
+      )
+      try {
+        expect(
+          code(
+            await late(
+              `${JSON.stringify({ protocol: KEEPER_PROTOCOL, op: "stat", root: "transfer", path: "" })}\n`,
+            ),
+          ),
+        ).toBe("busy")
+      } finally {
+        for (const s of held) s.destroy()
+      }
+    }, 20_000)
 
     it("stops when its signal aborts", async () => {
       const controller = new AbortController()

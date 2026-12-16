@@ -310,27 +310,41 @@ impl Drop for Slot {
 }
 
 fn accept_loop(listener: &UnixListener, context: &Arc<Context>, busy: &Arc<AtomicUsize>) {
+    let refusing = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         if !same_user(&stream) {
             continue;
         }
-        if busy.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+        let serving = busy.fetch_add(1, Ordering::SeqCst) < MAX_CONNECTIONS;
+        let counter = if serving {
+            busy
+        } else {
             busy.fetch_sub(1, Ordering::SeqCst);
-            let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-            send(
-                &stream,
-                &json!({ "ok": false, "code": "busy", "error": "too many file copies at once" }),
-            );
-            continue;
-        }
-        let slot = Slot(Arc::clone(busy));
+            if refusing.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                refusing.fetch_sub(1, Ordering::SeqCst);
+                continue;
+            }
+            &refusing
+        };
+        let slot = Slot(Arc::clone(counter));
         let context = Arc::clone(context);
         let spawned = std::thread::Builder::new()
             .name("files-op".to_owned())
             .spawn(move || {
                 let _slot = slot;
-                serve(&stream, &context);
+                if serving {
+                    serve(&stream, &context);
+                } else if timed(&stream) {
+                    send_refusal(
+                        &stream,
+                        &Refusal {
+                            code: "busy",
+                            error: "too many file copies at once".to_owned(),
+                        },
+                    );
+                    close(&stream, &stream);
+                }
             });
         if let Err(e) = spawned {
             eprintln!("winvm-keeper: files: {e}");
@@ -349,33 +363,38 @@ fn send_refusal(stream: &UnixStream, refusal: &Refusal) {
     );
 }
 
+fn timed(stream: &UnixStream) -> bool {
+    stream.set_read_timeout(Some(IO_TIMEOUT)).is_ok()
+        && stream.set_write_timeout(Some(IO_TIMEOUT)).is_ok()
+}
+
+fn close(stream: &UnixStream, reader: impl Read) {
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = io::copy(&mut reader.take(MAX_HEADER_BYTES), &mut io::sink());
+}
+
+fn header(reader: &mut impl BufRead) -> Outcome<Vec<u8>> {
+    let mut line = Vec::new();
+    match reader.take(MAX_HEADER_BYTES).read_until(b'\n', &mut line) {
+        Ok(_) if line.ends_with(b"\n") => Ok(line),
+        _ => Err(bad("expected one JSON header line")),
+    }
+}
+
 fn serve(stream: &UnixStream, context: &Context) {
-    if stream.set_read_timeout(Some(IO_TIMEOUT)).is_err()
-        || stream.set_write_timeout(Some(IO_TIMEOUT)).is_err()
-    {
+    if !timed(stream) {
         return;
     }
     let mut reader = BufReader::new(stream);
-    let mut line = Vec::new();
-    match (&mut reader)
-        .take(MAX_HEADER_BYTES)
-        .read_until(b'\n', &mut line)
-    {
-        Ok(_) if line.ends_with(b"\n") => {}
-        _ => {
-            send_refusal(stream, &bad("expected one JSON header line"));
-            return;
-        }
-    }
-    let outcome =
-        parse_request(&line).and_then(|request| run(&request, context, &mut reader, stream));
+    let outcome = header(&mut reader)
+        .and_then(|line| parse_request(&line))
+        .and_then(|request| run(&request, context, &mut reader, stream));
     match outcome {
         Ok(Some(answer)) => send(stream, &answer),
         Ok(None) => {}
         Err(refusal) => send_refusal(stream, &refusal),
     }
-    let _ = stream.shutdown(std::net::Shutdown::Write);
-    let _ = io::copy(&mut reader.take(MAX_HEADER_BYTES), &mut io::sink());
+    close(stream, reader);
 }
 
 fn parse_request(line: &[u8]) -> Outcome<Request> {
