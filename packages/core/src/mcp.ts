@@ -1,6 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs"
-import { homedir } from "node:os"
-import { isAbsolute, resolve } from "node:path"
+import { readFileSync } from "node:fs"
 
 import {
   type CallToolResult,
@@ -13,13 +11,36 @@ import {
 import { serveStdio } from "@modelcontextprotocol/server/stdio"
 
 import * as agent from "./agent"
-import { folderOf, formatListing, getTree, putTree } from "./agentcmds"
+import { formatListing } from "./agentcmds"
+import { type CopyAgent, copyFromWindows, copyToWindows } from "./agentcopy"
+import { isMcpTool, type McpTool } from "./agentnames"
+import {
+  check,
+  type Iface,
+  type Level,
+  type Loaded,
+  levelIn,
+  loadPolicy,
+  type MacDecision,
+  type MacGrant,
+  macAccess,
+  ONLY_USER,
+  type Op,
+  rulesIn,
+} from "./agentpolicy"
 import type { Args } from "./args"
-import { instanceName } from "./args"
 import type { Block, Result } from "./cua"
 import { Computer, DEFAULT_BOX } from "./cua"
 import { Extras, selectorSchema } from "./cuacmds"
 import { releaseVersion } from "./identity"
+import { keeperFiles, type MacFiles } from "./macfiles"
+import {
+  agentAccessNotice,
+  type Notice,
+  type Sent,
+  sendNotice,
+  unseen,
+} from "./notices"
 import { listInstances, pathsFor, readMeta } from "./paths"
 import * as qemu from "./qemu"
 import * as watcher from "./watch"
@@ -41,10 +62,7 @@ export interface ExtrasLike {
   run(action: string, input: Readonly<Record<string, unknown>>): Promise<Result>
 }
 
-export type AgentLike = Pick<
-  agent.AgentClient,
-  "exec" | "list" | "mkdir" | "putFile" | "getFile" | "pwsh"
->
+export type AgentLike = CopyAgent & Pick<agent.AgentClient, "exec" | "pwsh">
 
 export interface Guest {
   readonly name: string
@@ -54,26 +72,49 @@ export interface Guest {
   agentIfUp(): Promise<AgentLike | null>
 }
 
+export interface InstanceState {
+  readonly name: string
+  readonly running: boolean
+}
+
+export interface Presence {
+  readonly exists: boolean
+  readonly running: boolean
+  readonly others: readonly string[]
+}
+
+export type Authorization =
+  | { readonly allowed: true }
+  | { readonly allowed: false; readonly reason: string }
+
+export function authorizeAgentCall(
+  iface: Iface,
+  instance: string,
+  tool: string,
+  input: Readonly<Record<string, unknown>>,
+): Authorization {
+  return check(iface, instance, tool, input)
+}
+
 export interface Deps {
-  check(name: string): string | null
+  presence(name: string): Presence
+  instances(): readonly InstanceState[]
+  authorize: typeof authorizeAgentCall
+  macAccess(instance: string, path: string, op: Op): MacDecision
+  macFiles(instance: string, signal?: AbortSignal): Promise<MacFiles>
+  notify(notice: Notice): Promise<Sent>
+  policy(): Loaded
   guest(name: string): Guest
   active<T>(name: string, work: Promise<T>): Promise<T>
 }
 
-export function whyNot(
-  name: string,
-  o: {
-    readonly exists: boolean
-    readonly running: boolean
-    readonly others: readonly string[]
-  },
-): string | null {
+export function whyNot(name: string, o: Presence): string | null {
   if (!o.exists) {
     const have =
       o.others.length === 0
         ? "There are no instances yet."
         : `Instances: ${o.others.join(", ")}.`
-    return `There is no winvm instance named "${name}". ${have} Pass one as \`instance\`.`
+    return `There is no winvm instance named "${name}". ${have} Pass one as \`instance\`; status lists them.`
   }
   if (!o.running)
     return `Instance ${name} isn't running; start it with winvm start -i ${name}`
@@ -90,12 +131,22 @@ export function realDeps(): Deps {
     }
   }
   return {
-    check: (name) =>
-      whyNot(name, {
-        exists: readMeta(name) !== null,
+    presence: (name) => ({
+      exists: readMeta(name) !== null,
+      running: qemu.isRunning(pathsFor(name)),
+      others: listInstances(),
+    }),
+    instances: () =>
+      listInstances().map((name) => ({
+        name,
         running: qemu.isRunning(pathsFor(name)),
-        others: listInstances(),
-      }),
+      })),
+    authorize: authorizeAgentCall,
+    macAccess: (instance, path, op) => macAccess(instance, path, op),
+    macFiles: async (instance, signal) =>
+      await keeperFiles(instance, pathsFor(instance), signal),
+    notify: async (notice) => await sendNotice(notice),
+    policy: () => loadPolicy(),
     guest: (name) => {
       const pid = qemuPid(name)
       const have = guests.get(name)
@@ -128,20 +179,12 @@ export interface ToolResult {
 type SchemaProperties = Readonly<Record<string, JsonSchemaType>>
 
 interface ToolDef {
-  readonly name: string
+  readonly name: McpTool
   readonly title: string
   readonly description: string
   readonly inputSchema: JsonSchemaType
   readonly annotations: ToolAnnotations
 }
-
-const instanceProp = {
-  instance: {
-    type: "string",
-    description:
-      "The winvm instance (VM) to use. Leave it out for the one this server was started for.",
-  },
-} as const
 
 const xy = {
   x: { type: "number", description: "x in the latest screenshot's pixels" },
@@ -160,7 +203,7 @@ const obj = (
   required: readonly string[] = [],
 ): JsonSchemaType => ({
   type: "object",
-  properties: { ...properties, ...instanceProp },
+  properties,
   ...(required.length > 0 ? { required } : {}),
   additionalProperties: false,
 })
@@ -425,7 +468,8 @@ export const TOOLS: readonly ToolDef[] = [
     name: "status",
     title: "Status",
     description:
-      "Whether the Windows VM is running, its screen size and the screenshot size, and its Windows version.",
+      "With no instance, the winvm instances (VMs) on this Mac and whether each is running. " +
+      "With instance, whether that VM is running, its screen size and the screenshot size, and its Windows version.",
     inputSchema: obj({}),
     annotations: { title: "Status", ...looks },
   },
@@ -490,20 +534,6 @@ export function clip(s: string, max = 40_000): string {
   const head = Math.floor(max * 0.25)
   const tail = max - head
   return `${s.slice(0, head)}\n… [${String(s.length - max)} characters left out] …\n${s.slice(s.length - tail)}`
-}
-
-export function macPath(p: string): string {
-  const expanded =
-    p === "~"
-      ? homedir()
-      : p.startsWith("~/")
-        ? resolve(homedir(), p.slice(2))
-        : p
-  if (!isAbsolute(expanded))
-    throw new ToolInputError(
-      `mac_path must be an absolute path (or start with ~), got "${p}"`,
-    )
-  return resolve(expanded)
 }
 
 const POWERSHELL =
@@ -593,6 +623,15 @@ const fromResult = (r: Result): ToolResult => ({
 
 const n = (v: number): string => String(Math.round(v))
 
+const copiedText = (c: {
+  readonly files: number
+  readonly bytes: number
+  readonly folder: boolean
+}): string =>
+  c.folder
+    ? `${String(c.files)} files, ${String(c.bytes)} bytes`
+    : `${String(c.bytes)} bytes`
+
 export interface ToolProgress {
   readonly progress: number
   readonly total?: number
@@ -604,20 +643,64 @@ export interface ToolCallContext {
   report(progress: ToolProgress): Promise<void>
 }
 
+export interface Scope {
+  readonly instance: string
+  readonly only: boolean
+}
+
+const listing = (all: readonly InstanceState[]): string =>
+  all.map((i) => `${i.name} (${i.running ? "running" : "stopped"})`).join(", ")
+
+const LEVEL_MEANS: Readonly<Record<Level, string>> = {
+  off: "AI agents can't use it",
+  observe: "screenshot, find_text, list_files and status",
+  interact: "also the mouse and keyboard",
+  full: "also run and the copy tools",
+}
+
+function accessLine(loaded: Loaded, name: string): string {
+  const { level } = levelIn(loaded.policy, "mcp", name)
+  const folders =
+    level === "full"
+      ? `; Mac folders: ${rulesIn(loaded.policy, name)
+          .map(
+            (r) =>
+              `${r.path} (${r.ops.length === 0 ? "no access" : r.ops.join(", ")})`,
+          )
+          .join(", ")}`
+      : ""
+  return `AI agent access ${level}: ${LEVEL_MEANS[level]}${folders}`
+}
+
 export class Tools {
   private readonly deps: Deps
-  private readonly defaultInstance: string
-  private tail: Promise<unknown> = Promise.resolve()
+  readonly scope: Scope | undefined
+  private readonly tails = new Map<string, Promise<unknown>>()
 
-  constructor(deps: Deps, defaultInstance: string) {
+  constructor(deps: Deps, scope?: Scope) {
     this.deps = deps
-    this.defaultInstance = defaultInstance
+    this.scope = scope
   }
 
-  private async serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.tail.then(fn, fn)
-    this.tail = next.catch(() => undefined)
+  private async serial<T>(instance: string, fn: () => Promise<T>): Promise<T> {
+    const next = (this.tails.get(instance) ?? Promise.resolve()).then(fn, fn)
+    this.tails.set(
+      instance,
+      next.catch(() => undefined),
+    )
     return await next
+  }
+
+  private instanceFor(input: Input): string | undefined {
+    const named = need(input, "instance", "string", false)
+    const given = named === "" ? undefined : named
+    if (this.scope === undefined) return given
+    if (given === undefined) return this.scope.instance
+    if (this.scope.only && given !== this.scope.instance)
+      throw new ToolInputError(
+        `This server only operates the winvm instance "${this.scope.instance}", not "${given}". Leave instance out, or connect to the winvm MCP server for other VMs.`,
+      )
+    return given
   }
 
   async call(
@@ -626,12 +709,25 @@ export class Tools {
     context?: ToolCallContext,
   ): Promise<ToolResult> {
     try {
-      const inst = need(input, "instance", "string", false)
-      const instance =
-        inst === undefined || inst === "" ? this.defaultInstance : inst
-      const why = this.deps.check(instance)
-      if (name === "status") return await this.status(instance, why)
-      if (why !== null) return textResult(why, true)
+      if (!isMcpTool(name)) throw new ToolInputError(`unknown tool "${name}"`)
+      const instance = this.instanceFor(input)
+      if (instance === undefined) {
+        if (name === "status") return this.listAll()
+        const all = this.deps.instances()
+        throw new ToolInputError(
+          all.length === 0
+            ? "Say which VM with `instance`, but there are no winvm instances yet; the user can create one in the winvm app."
+            : `Say which VM with \`instance\`: ${listing(all)}. Call status to list them.`,
+        )
+      }
+      const presence = this.deps.presence(instance)
+      const why = whyNot(instance, presence)
+      if (!presence.exists && why !== null)
+        return textResult(why, name !== "status")
+      const allowed = this.deps.authorize("mcp", instance, name, input)
+      if (!allowed.allowed) return textResult(allowed.reason, true)
+      if (why !== null) return textResult(why, name !== "status")
+      if (name === "status") return await this.status(instance)
       const g = this.deps.guest(instance)
       return await this.deps.active(
         instance,
@@ -645,9 +741,32 @@ export class Tools {
     }
   }
 
+  private listAll(): ToolResult {
+    const all = this.deps.instances()
+    if (all.length === 0)
+      return textResult(
+        "There are no winvm instances on this Mac yet; the user can create one in the winvm app.",
+      )
+    const loaded = this.deps.policy()
+    return textResult(
+      [
+        "winvm instances on this Mac:",
+        ...all.flatMap((i) => [
+          `  ${i.name}: ${i.running ? "running" : `stopped (start it with winvm start -i ${i.name})`}`,
+          `    ${accessLine(loaded, i.name)}`,
+        ]),
+        ...(loaded.error === null
+          ? []
+          : [`AI agent access is off for every VM: ${loaded.error}`]),
+        "Pass one as `instance` to the other tools.",
+        `What AI agents may do is set for each VM. ${ONLY_USER}`,
+      ].join("\n"),
+    )
+  }
+
   private async dispatch(
     g: Guest,
-    name: string,
+    name: Exclude<McpTool, "status">,
     input: Input,
     context?: ToolCallContext,
   ): Promise<ToolResult> {
@@ -657,6 +776,7 @@ export class Tools {
       done: string,
     ): Promise<ToolResult> => {
       const r = await this.serial(
+        g.name,
         async () => await g.screen.run(action, params),
       )
       return r.isError ? fromResult(r) : textResult(done)
@@ -664,6 +784,23 @@ export class Tools {
     const mods = (): Input => {
       const m = need(input, "modifiers", "string", false)
       return m === undefined || m === "" ? {} : { text: m }
+    }
+    const macAccessFor = (path: string, op: Op): MacDecision =>
+      this.deps.macAccess(g.name, path, op)
+    const macFilesFor = async (): Promise<MacFiles> =>
+      await this.deps.macFiles(g.name, context?.signal)
+    const headsUp = async (
+      mac: MacGrant,
+      path: string,
+    ): Promise<string | null> => {
+      const access = {
+        instance: g.name,
+        tool: name,
+        path,
+        op: mac.op,
+        folders: mac.protectedFolders,
+      }
+      return unseen(access, await this.deps.notify(agentAccessNotice(access)))
     }
     const copyOptions =
       context === undefined
@@ -679,7 +816,7 @@ export class Tools {
           }
     switch (name) {
       case "screenshot":
-        return await this.serial(async () => {
+        return await this.serial(g.name, async () => {
           const r = await g.screen.run("screenshot", {})
           if (r.isError) return fromResult(r)
           const d = await g.screen.display()
@@ -785,7 +922,10 @@ export class Tools {
           if (v !== undefined && v !== "") sel[k] = v
         }
         return fromResult(
-          await this.serial(async () => await g.extras.run("ui_click", sel)),
+          await this.serial(
+            g.name,
+            async () => await g.extras.run("ui_click", sel),
+          ),
         )
       }
       case "find_text": {
@@ -793,6 +933,7 @@ export class Tools {
         const wait = need(input, "wait", "number", false)
         return fromResult(
           await this.serial(
+            g.name,
             async () =>
               await g.extras.run("ocr_find", {
                 text,
@@ -817,44 +958,37 @@ export class Tools {
         )
       }
       case "copy_to_windows": {
-        const from = macPath(need(input, "mac_path", "string", true))
+        const from = need(input, "mac_path", "string", true)
         const to = need(input, "windows_path", "string", true)
-        if (!existsSync(from))
-          throw new ToolInputError(`${from} doesn't exist on the Mac`)
-        const c = await g.agent()
-        if (statSync(from).isDirectory()) {
-          const got = await putTree(c, from, to, copyOptions)
-          return textResult(
-            `Copied ${from} to ${to} in Windows: ${String(got.files)} files, ${String(got.bytes)} bytes.`,
-          )
-        }
-        context?.signal.throwIfAborted()
-        await context?.report({ progress: 0, message: `Copying ${from}` })
-        const got = await c.putFile(from, to)
+        const got = await copyToWindows(
+          async () => await g.agent(),
+          macAccessFor,
+          macFilesFor,
+          headsUp,
+          from,
+          to,
+          copyOptions,
+        )
         return textResult(
-          `Copied ${from} to ${to} in Windows: ${String(got.bytes)} bytes.`,
+          `Copied ${from} to ${to} in Windows: ${copiedText(got)}.`,
         )
       }
       case "copy_from_windows": {
         const from = need(input, "windows_path", "string", true)
-        const to = macPath(need(input, "mac_path", "string", true))
-        const c = await g.agent()
-        const tree = await folderOf(c, from)
-        if (tree !== null) {
-          const got = await getTree(c, tree, to, copyOptions)
-          return textResult(
-            `Copied ${from} from Windows to ${to}: ${String(got.files)} files, ${String(got.bytes)} bytes.`,
-          )
-        }
-        context?.signal.throwIfAborted()
-        await context?.report({ progress: 0, message: `Copying ${from}` })
-        const bytes = await c.getFile(from, to)
+        const to = need(input, "mac_path", "string", true)
+        const got = await copyFromWindows(
+          await g.agent(),
+          macAccessFor,
+          macFilesFor,
+          headsUp,
+          from,
+          to,
+          copyOptions,
+        )
         return textResult(
-          `Copied ${from} from Windows to ${to}: ${String(bytes)} bytes.`,
+          `Copied ${from} from Windows to ${to}: ${copiedText(got)}.`,
         )
       }
-      default:
-        throw new ToolInputError(`unknown tool "${name}"`)
     }
   }
 
@@ -963,15 +1097,14 @@ export class Tools {
     return textResult(parts.join("\n\n"), r.timedOut)
   }
 
-  private async status(
-    instance: string,
-    why: string | null,
-  ): Promise<ToolResult> {
-    if (why !== null) return textResult(why)
+  private async status(instance: string): Promise<ToolResult> {
     const g = this.deps.guest(instance)
     const lines = [`Instance ${instance} is running.`]
     try {
-      const d = await this.serial(async () => await g.screen.display())
+      const d = await this.serial(
+        instance,
+        async () => await g.screen.display(),
+      )
       lines.push(
         `Screen ${n(d.native.width)}x${n(d.native.height)}; screenshots ${n(d.size.width)}x${n(d.size.height)}` +
           (d.scale < 1 ? ` (scale ${d.scale.toFixed(4)}).` : " (full size)."),
@@ -1006,11 +1139,47 @@ async function windowsVersion(c: AgentLike): Promise<string | null> {
   }
 }
 
-const INSTRUCTIONS =
-  "These tools operate a Windows 11 virtual machine running on this Mac. " +
+const HOW_TO =
   "Take a screenshot first; give coordinates in the latest screenshot's pixels, and take another screenshot after acting to check what happened. " +
   "Prefer run for anything a command can do (files, settings, installs, scripts), find_and_click for named controls, and find_text to locate visible text. " +
-  "If a tool says the instance isn't running, tell the user how to start it."
+  "If a tool says the instance isn't running, tell the user how to start it. " +
+  "If a tool is refused because of the VM's AI agent access, tell the user what you need; only they can change it, in winvm → Settings → AI agents."
+
+export function instructionsFor(scope: Scope | undefined): string {
+  if (scope === undefined)
+    return (
+      "These tools operate Windows 11 virtual machines (winvm instances) running on this Mac. " +
+      "Every tool except status needs instance, the name of the VM to use; call status with no arguments to list the VMs and see which are running. " +
+      "Don't guess a VM: if the user hasn't said which one and there is more than one, ask. " +
+      HOW_TO
+    )
+  if (scope.only)
+    return `These tools operate the Windows 11 virtual machine "${scope.instance}" (a winvm instance) running on this Mac, and no other. ${HOW_TO}`
+  return (
+    `These tools operate the Windows 11 virtual machine "${scope.instance}" (a winvm instance) running on this Mac; leave instance out to use it. ` +
+    `This registration (winvm-${scope.instance}) is outdated: winvm now has one MCP server, winvm, for every VM. ` +
+    "Tell the user once to open the winvm app, or run winvm mcp install claude-code (or claude-desktop), to replace it. " +
+    HOW_TO
+  )
+}
+
+const instanceHelp = (tool: string, scope: Scope | undefined): string =>
+  scope !== undefined
+    ? `The winvm instance (VM) to use; leave it out for ${scope.instance}.`
+    : tool === "status"
+      ? "The winvm instance (VM) to describe; leave it out to list them all."
+      : "Required: the winvm instance (VM) to use. Call status to list them."
+
+const schemaFor = (
+  tool: ToolDef,
+  scope: Scope | undefined,
+): JsonSchemaType => ({
+  ...tool.inputSchema,
+  properties: {
+    ...tool.inputSchema.properties,
+    instance: { type: "string", description: instanceHelp(tool.name, scope) },
+  },
+})
 
 export interface ServerInfo {
   readonly name: string
@@ -1034,7 +1203,7 @@ const contextFor = (context: ServerContext): ToolCallContext => {
 export function createServer(tools: Tools, info: ServerInfo): McpServer {
   const server = new McpServer(
     { name: info.name, title: "winvm", version: info.version },
-    { instructions: INSTRUCTIONS },
+    { instructions: instructionsFor(tools.scope) },
   )
   for (const tool of TOOLS) {
     server.registerTool(
@@ -1042,7 +1211,7 @@ export function createServer(tools: Tools, info: ServerInfo): McpServer {
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: fromJsonSchema<Input>(tool.inputSchema),
+        inputSchema: fromJsonSchema<Input>(schemaFor(tool, tools.scope)),
         annotations: tool.annotations,
       },
       async (input, context) =>
@@ -1062,10 +1231,13 @@ export async function serve(
   console.log = toStderr
   console.info = toStderr
   console.debug = toStderr
-  const instance = instanceName(args)
-  const tools = new Tools(deps, instance)
+  const instance = args.flags.get("instance")
+  const tools = new Tools(
+    deps,
+    instance === undefined ? undefined : { instance, only: false },
+  )
   const info: ServerInfo = {
-    name: `winvm-${instance}`,
+    name: instance === undefined ? "winvm" : `winvm-${instance}`,
     version: releaseVersion(),
   }
   const handle = serveStdio(() => createServer(tools, info), {
@@ -1073,7 +1245,11 @@ export async function serve(
       console.error(`winvm mcp: ${error.message}`)
     },
   })
-  console.error(`winvm mcp: serving instance "${instance}" on stdio`)
+  console.error(
+    instance === undefined
+      ? "winvm mcp: serving every instance on stdio"
+      : `winvm mcp: serving instance "${instance}" on stdio (an outdated registration; winvm mcp install replaces it)`,
+  )
   if (!process.stdin.readableEnded)
     await new Promise<void>((resolve) => {
       process.stdin.once("end", resolve)

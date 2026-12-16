@@ -1,0 +1,75 @@
+[
+  {
+    "name": "the longest rule decides, the VM's layer wins ties, and names match by component",
+    "agents": {
+      "winvm": {
+        "mcp": "full",
+        "folders": [
+          { "path": "~/Projects", "ops": ["read", "write"] },
+          { "path": "~/Projects/keep", "ops": ["read"] }
+        ]
+      },
+      "instances": {
+        "vm1": { "folders": [{ "path": "~/Projects", "ops": ["read"] }] },
+        "vm2": { "folders": [{ "path": "~/Shared", "ops": ["read", "write"] }] }
+      }
+    },
+    "queries": [
+      { "path": "~/Projects/keep/x", "op": "write", "allowed": false },
+      { "path": "~/Projects/KEEP/x", "op": "write", "allowed": false },
+      {
+        "path": "~/Projects/keep/x",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/Projects/keep",
+        "relative": "x"
+      },
+      { "path": "~/Projects/other", "op": "write", "allowed": false },
+      {
+        "path": "~/Projects/other",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/Projects",
+        "relative": "other"
+      },
+      {
+        "path": "~/projects/a/b",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/Projects",
+        "relative": "a/b"
+      },
+      { "path": "~/Projectsfoo/x", "op": "read", "allowed": false },
+      { "path": "~/Shared/x", "op": "read", "allowed": false }
+    ]
+  },
+  {
+    "name": "a rule may allow neither op",
+    "agents": {
+      "winvm": {
+        "folders": [
+          { "path": "~/up", "ops": ["read", "write"] },
+          { "path": "~/up/sub", "ops": [] }
+        ]
+      }
+    },
+    "queries": [
+      {
+        "path": "~/up/a.txt",
+        "op": "write",
+        "allowed": true,
+        "rule": "~/up",
+        "relative": "a.txt"
+      },
+      { "path": "~/up/sub", "op": "read", "allowed": false },
+      { "path": "~/up/sub/secret.txt", "op": "read", "allowed": false },
+      {
+        "path": "~/up/subway/x",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/up",
+        "relative": "subway/x"
+      }
+    ]
+  }
+]

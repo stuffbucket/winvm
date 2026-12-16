@@ -24,6 +24,7 @@ import {
   onFileDrop,
   onMcpHttpStopped,
   onMenu,
+  onNotificationOpen,
   openAccessibilitySettings,
   openFiles,
   openLink,
@@ -41,6 +42,7 @@ import {
   shareStart,
   shareStop,
   systemKeysStatus,
+  takeNotificationTarget,
   trace,
   windowsMediaState,
   winvm,
@@ -91,6 +93,7 @@ import {
   presetDisplaySize,
   screenPresetFromMenu,
 } from "./features/screen/sizes"
+import { type SettingsSection, sectionOf } from "./features/settings/notify"
 import { SettingsDialog } from "./features/settings/SettingsDialog"
 import {
   DEFAULT_SETTINGS,
@@ -162,6 +165,9 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
   const [actualSize, setActualSize] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsFocus, setSettingsFocus] = useState<SettingsSection | null>(
+    null,
+  )
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [startedFrom, setStartedFrom] = useState<Phase | null>(null)
   const [open, setOpen] = useState<{ id: PanelId; anchor: HTMLElement } | null>(
@@ -797,6 +803,22 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
   )
 
   useEffect(() => {
+    const openTarget = (): void => {
+      takeNotificationTarget().then(
+        (target) => {
+          const section = sectionOf(target)
+          if (section === null) return
+          menuHandler.current("settings")
+          setSettingsFocus(section)
+        },
+        () => undefined,
+      )
+    }
+    openTarget()
+    return onNotificationOpen(openTarget)
+  }, [])
+
+  useEffect(() => {
     if (w.cliPath !== null)
       setNotice({ tone: "notice", title: t("cli.done", { path: w.cliPath }) })
   }, [w.cliPath])
@@ -1257,7 +1279,6 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
         >
           {open.id === "share" && (
             <SharePanel
-              instance={w.name}
               guestReady={guestReady}
               share={activeShare}
               starting={sharing.starting}
@@ -1281,14 +1302,17 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
         <SettingsDialog
           key={w.name}
           instance={w.name}
+          names={w.names}
           title={title ?? t("app.name")}
           machineInfo={machineInfo}
           pauseOverlay={pauseOverlay}
           onPauseOverlay={changePauseOverlay}
           systemKeys={systemKeys}
           onAllowSystemKeys={allowSystemKeys}
+          focus={settingsFocus}
           onClose={() => {
             setSettingsOpen(false)
+            setSettingsFocus(null)
           }}
         />
       )}

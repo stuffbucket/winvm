@@ -53,6 +53,7 @@ async function render(
     root?.render(
       <SettingsDialog
         instance="dev-policy"
+        names={["dev-policy"]}
         title="Work PC"
         machineInfo={view}
         pauseOverlay

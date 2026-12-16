@@ -47,7 +47,7 @@ you set it.
   service and the idle watcher it runs
 - [Using Windows through MCP](docs/cua.md#claude-code-and-claude-desktop):
   add Claude Code/Desktop with `winvm mcp install claude-code`, or run a local
-  Streamable HTTP server with `winvm mcp serve`
+  Streamable HTTP server for one VM with `winvm mcp serve -i name`
 - [The in-guest agent](docs/agent.md), [driving app UI](docs/gui.md),
   [Claude computer use](docs/cua.md)
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import * as agentcmds from "@winvm/core/agentcmds"
+import * as agentpolicy from "@winvm/core/agentpolicy"
 import { instanceName, objectOf, parseArgs } from "@winvm/core/args"
 import * as commands from "@winvm/core/commands"
 import * as cuacmds from "@winvm/core/cuacmds"
@@ -280,6 +281,9 @@ switch (sub) {
     break
   case "lock":
     exitCode = await viaService("lock", () => savecmds.lock(args))
+    break
+  case "agents":
+    exitCode = agentpolicy.agentsCmd(args)
     break
   case "settings":
     exitCode = settings.settingsCmd(args)

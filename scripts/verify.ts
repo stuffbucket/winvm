@@ -290,7 +290,10 @@ const STEPS: Step[] = [
     group: "slow",
     lane: "rust",
     prepare: ensureRustInputs,
-    commands: everyCrate("test"),
+    commands: [
+      ...everyCrate("test"),
+      cargo(TAURI, "test", "-p", "tauri-plugin-native-notify"),
+    ],
     findings: sumOf(/test result: .*?(\d+) failed/g),
   },
 ]

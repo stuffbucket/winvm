@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::adopt;
 use crate::control::{self, PostError};
+use crate::files;
 use crate::kq::{Event, Kqueue};
 use crate::qmp;
 use crate::record::{self, Record};
@@ -105,6 +106,8 @@ struct Keeper {
     boot_session: Option<String>,
     connections: Vec<Connection>,
     stragglers: Vec<Child>,
+    files: Option<files::Listening>,
+    copied: bool,
     _lock: File,
 }
 
@@ -259,6 +262,9 @@ fn start(settings: Settings) -> Result<Option<Keeper>, Failure> {
         .instance
         .clone()
         .unwrap_or_else(|| default_instance(&dir));
+    let files = files::Listening::bind(&dir, files::Context::from_env(&dir, &instance))
+        .map_err(|e| eprintln!("winvm-keeper: {shown}/{}: {e}", files::SOCKET))
+        .ok();
     let mut keeper = Keeper {
         budget: settings.budget,
         linger: spec.linger_ms.map_or(DEFAULT_LINGER, Duration::from_millis),
@@ -280,6 +286,8 @@ fn start(settings: Settings) -> Result<Option<Keeper>, Failure> {
         boot_session: adopt::boot_session(),
         connections: Vec::new(),
         stragglers: Vec::new(),
+        files,
+        copied: false,
         _lock: lock,
         dir,
     };
@@ -1240,7 +1248,12 @@ impl Keeper {
             self.watch_service_host_end(now);
         }
         let Some(host) = &self.host_end else {
-            let idle = self.child.is_none() && self.service.is_none();
+            let copying = self.copying();
+            if copying || self.copied {
+                self.idle_since = now;
+            }
+            self.copied = copying;
+            let idle = self.child.is_none() && self.service.is_none() && !copying;
             let reason = if idle && self.exit_requested {
                 Some("requested")
             } else if idle && now >= self.idle_since + self.linger {
@@ -1320,6 +1333,10 @@ impl Keeper {
         }
     }
 
+    fn copying(&self) -> bool {
+        self.files.as_ref().is_some_and(files::Listening::active)
+    }
+
     fn host_or_idle_wake(&self, now: Instant) -> Option<Duration> {
         match &self.host_end {
             Some(host) => {
@@ -1331,6 +1348,9 @@ impl Keeper {
                     wake = wake.min(host.kill_at);
                 }
                 Some(wake.saturating_duration_since(now))
+            }
+            None if self.child.is_none() && self.service.is_none() && self.copying() => {
+                Some(HOST_END_POLL)
             }
             None if self.child.is_none() && self.service.is_none() => {
                 let idle_at = self.idle_since + self.linger;

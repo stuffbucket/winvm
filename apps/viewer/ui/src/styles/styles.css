@@ -2414,13 +2414,15 @@ html[data-os="macos"] .toolbar {
 .settings-dialog__number .input {
   width: 7em;
 }
-.settings-dialog__shortcuts {
+.settings-dialog__shortcuts,
+.notifications__status {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2);
 }
-.settings-dialog__shortcuts p {
+.settings-dialog__shortcuts p,
+.notifications__status p {
   margin: 0;
 }
 .settings-dialog .confirm-dialog__panel {
@@ -2429,6 +2431,97 @@ html[data-os="macos"] .toolbar {
 }
 .settings-dialog .confirm-dialog__actions {
   flex-shrink: 0;
+}
+
+.agents__group legend,
+.notifications legend {
+  padding: 0;
+  margin-block-end: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-lg);
+  color: var(--text-strong);
+}
+.notifications__kind {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.notifications__kind p {
+  margin: 0;
+}
+.agents__levels {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+}
+.agents__levels div {
+  display: contents;
+}
+.agents__level-name {
+  color: var(--text-strong);
+  font-weight: var(--weight-md);
+}
+.agents__level-hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+.agents__vms {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.agents__vms th,
+.agents__vms td {
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+  border-block-end: var(--border-width-hairline) solid var(--border-subtle);
+}
+.agents__vms th:first-child {
+  padding-inline-start: 0;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+.agents__vms thead th {
+  color: var(--text-muted);
+  font-weight: var(--weight-md);
+}
+.agents__vms .input {
+  width: 100%;
+}
+.agents__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agents__folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-strong);
+}
+.agents__path {
+  display: flex;
+  flex: 1 1 12em;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agents__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.agents__problem p {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--status-error);
 }
 
 .busybar {

@@ -224,6 +224,15 @@ function tauri(): TauriGlobal {
 export const winvm = (...args: string[]): Promise<Output> =>
   sidecar("winvm", { args }, args[0] ?? "winvm")
 
+export async function migrateMcpServers(): Promise<void> {
+  try {
+    const out = await winvm("mcp", "migrate")
+    trace(`winvm mcp migrate (exit ${String(out.code)}): ${outputText(out)}`)
+  } catch (error: unknown) {
+    trace(`winvm mcp migrate failed: ${errorMessage(error)}`)
+  }
+}
+
 export const newOpId = (): string => crypto.randomUUID()
 
 export type OpReading =
@@ -606,6 +615,28 @@ export const systemKeysStatus = (): Promise<SystemKeys> =>
 export const openAccessibilitySettings = (): Promise<void> =>
   tauri().core.invoke<void>("open_accessibility_settings")
 
+export const notificationsStatus = (): Promise<unknown> =>
+  tauri().core.invoke<unknown>("notifications_status")
+
+export const allowNotifications = (): Promise<unknown> =>
+  tauri().core.invoke<unknown>("notifications_allow")
+
+export const openNotificationSettings = (): Promise<void> =>
+  tauri().core.invoke<void>("notifications_open_settings")
+
+export const takeNotificationTarget = (): Promise<string | null> =>
+  tauri().core.invoke<string | null>("notifications_take_target")
+
+export const onNotificationOpen = (cb: () => void): Unlisten =>
+  listen("notification-open", () => {
+    cb()
+  })
+
+export const onNotificationsChanged = (cb: () => void): Unlisten =>
+  listen("notifications-changed", () => {
+    cb()
+  })
+
 export const listenSystemKeys = (
   onKey: (key: SystemKey) => void,
 ): Promise<void> =>
@@ -811,6 +842,12 @@ export const readText = (): Promise<string> =>
 
 export const homeDir = (): Promise<string> =>
   tauri().core.invoke<string>("home_dir")
+
+export const agentsApply = (
+  agents: unknown,
+  change: string | null,
+): Promise<void> =>
+  tauri().core.invoke<void>("agents_apply", { agents, change })
 
 export interface DragOutItem {
   readonly path: string

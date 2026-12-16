@@ -1,6 +1,7 @@
 mod about;
 mod activity;
 mod agent;
+mod agentaccess;
 mod checkpoints;
 mod close;
 mod dragout;
@@ -8,6 +9,7 @@ mod events;
 mod fixture;
 mod keytap;
 mod liveresize;
+mod notifications;
 mod sidecar;
 pub mod terminate;
 mod usage;
@@ -68,6 +70,7 @@ const VERBS: &[&str] = &[
     "create",
     "destroy",
     "mcp",
+    "agents",
     "sleep",
     "wake",
     "lock",
@@ -714,6 +717,8 @@ fn check_for_update(app: tauri::AppHandle, asked: bool) {
     std::thread::spawn(move || {
         let found = tauri::async_runtime::block_on(async { app.updater()?.check().await });
         match found {
+            Ok(Some(update)) if !asked && notifications::announce_update(&app, &update.version) => {
+            }
             Ok(Some(update)) => {
                 let install = app
                     .dialog()
@@ -1311,6 +1316,8 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_native_notify::init())
+        .manage(notifications::Notifications::default())
         .manage(Sharing::default())
         .manage(Updating::default())
         .manage(close::CloseCoordinator::default())
@@ -1352,6 +1359,7 @@ pub fn run() {
                 }
             }
             events::start(app.handle());
+            notifications::start(app.handle());
             if !cfg!(debug_assertions) && fixture::label().is_none() {
                 check_for_update(app.handle().clone(), false);
             }
@@ -1371,6 +1379,7 @@ pub fn run() {
             terminal_open,
             terminal_take,
             agent::agent_fetch,
+            agentaccess::agents_apply,
             checkpoints::checkpoint_image,
             usage::instance_usage,
             activity::note_input,
@@ -1398,6 +1407,10 @@ pub fn run() {
             set_checkpoint_presentation,
             events::events_state,
             fixture::fixture_label,
+            notifications::notifications_status,
+            notifications::notifications_allow,
+            notifications::notifications_open_settings,
+            notifications::notifications_take_target,
             windows_media::windows_image_build,
             windows_media::windows_iso_folder,
             windows_media::windows_media_download,
@@ -1413,6 +1426,7 @@ pub fn run() {
                 }
             }
             RunEvent::Exit => {
+                notifications::stop();
                 app.state::<keytap::KeyTap>().release();
                 let _ = tauri::async_runtime::block_on(stop_sharing(&app.state::<Sharing>()));
                 events::stop(app);

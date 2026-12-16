@@ -537,7 +537,7 @@ fn the_control_socket_answers_hello_launch_kill_and_exit_when_idle() {
 
     let hello = request(&scratch, &json!({ "op": "hello" }));
     assert_eq!(hello["ok"], true);
-    assert_eq!(hello["protocol"], 3);
+    assert_eq!(hello["protocol"], 4);
     assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(hello["pid"], pid_of(&keeper));
     assert_eq!(hello["instance"], "test");
@@ -643,7 +643,7 @@ fn version_prints_the_version_and_protocol() {
     assert!(out.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        format!("winvm-keeper {} protocol 3", env!("CARGO_PKG_VERSION"))
+        format!("winvm-keeper {} protocol 4", env!("CARGO_PKG_VERSION"))
     );
 }
 
@@ -853,9 +853,9 @@ fn requests_with_unknown_fields_or_a_newer_protocol_are_refused() {
         request(&scratch, &json!({ "op": "hello", "protocol": 3 }))["ok"],
         true
     );
-    let newer = request(&scratch, &json!({ "op": "kill", "protocol": 4 }));
+    let newer = request(&scratch, &json!({ "op": "kill", "protocol": 5 }));
     assert_eq!(newer["ok"], false);
-    assert_eq!(newer["protocol"], 3);
+    assert_eq!(newer["protocol"], 4);
     assert_eq!(
         request(&scratch, &json!({ "op": "kill", "slot": "x" }))["ok"],
         false
@@ -1090,14 +1090,14 @@ fn hello_answers_a_newer_client_with_this_keepers_protocol() {
     let mut keeper = start(&scratch, 10_000);
     let hello = request(
         &scratch,
-        &json!({ "op": "hello", "protocol": 4, "client": "winvm 9" }),
+        &json!({ "op": "hello", "protocol": 5, "client": "winvm 9" }),
     );
     assert_eq!(hello["ok"], true, "{hello}");
-    assert_eq!(hello["protocol"], 3);
+    assert_eq!(hello["protocol"], 4);
     assert_eq!(hello["hostEnding"], false);
-    let kill = request(&scratch, &json!({ "op": "kill", "protocol": 4 }));
+    let kill = request(&scratch, &json!({ "op": "kill", "protocol": 5 }));
     assert_eq!(kill["ok"], false);
-    assert_eq!(kill["protocol"], 3);
+    assert_eq!(kill["protocol"], 4);
     assert_eq!(
         request(&scratch, &json!({ "op": "exit-when-idle" }))["ok"],
         true
@@ -2334,4 +2334,94 @@ fn a_lease_whose_pid_now_belongs_to_another_process_is_not_waited_for() {
         qmp_seen(&scratch),
         ["query-migrate", "query-status", "system_powerdown"]
     );
+}
+
+fn copy_keeper(scratch: &Scratch, linger_ms: u64) -> (Child, UnixStream) {
+    let home = scratch.dir.join("home");
+    fs::create_dir_all(&home).expect("home");
+    scratch.write_spec(
+        &json!({ "instance": "test", "record": scratch.record(), "lingerMs": linger_ms }),
+    );
+    let keeper = Command::new(keeper_bin())
+        .args(["run", "--dir"])
+        .arg(scratch.keeper())
+        .args(["--budget-ms", "10000"])
+        .env("HOME", &home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("WINVM_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .stdout(fs::File::create(scratch.path("keeper.log")).expect("keeper.log"))
+        .stderr(fs::File::create(scratch.path("keeper.err")).expect("keeper.err"))
+        .spawn()
+        .expect("spawn the keeper");
+    scratch.keepers.borrow_mut().push(pid_of(&keeper));
+    let socket = scratch.keeper().join("files.sock");
+    let mut connected = None;
+    wait_until("files.sock", Duration::from_secs(5), || {
+        connected = UnixStream::connect(&socket).ok();
+        connected.is_some()
+    });
+    let stream = connected.expect("connected to files.sock");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    writeln!(
+        &stream,
+        "{}",
+        json!({ "op": "write", "root": "transfer", "path": "slow.bin", "size": 4 })
+    )
+    .expect("the header");
+    let mut ready = String::new();
+    BufReader::new(&stream)
+        .read_line(&mut ready)
+        .expect("the ready line");
+    assert!(ready.contains("\"ready\":true"), "{ready}");
+    (keeper, stream)
+}
+
+fn finish_copy(scratch: &Scratch, stream: UnixStream) {
+    (&stream).write_all(b"done").expect("the body");
+    let mut done = String::new();
+    BufReader::new(&stream)
+        .read_line(&mut done)
+        .expect("the answer");
+    assert!(done.contains("\"ok\":true"), "{done}");
+    drop(stream);
+    assert_eq!(
+        fs::read(scratch.dir.join("home/winvm-transfer/test/slow.bin")).expect("the copy"),
+        b"done"
+    );
+}
+
+#[test]
+fn a_copy_in_flight_holds_off_exit_when_idle() {
+    let scratch = Scratch::new();
+    let (mut keeper, stream) = copy_keeper(&scratch, 60_000);
+    assert_eq!(
+        request(&scratch, &json!({ "op": "exit-when-idle" }))["ok"],
+        true
+    );
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(keeper.try_wait().expect("try_wait").is_none());
+    finish_copy(&scratch, stream);
+    assert!(wait_exit(&mut keeper, Duration::from_secs(5)).success());
+    assert_eq!(find(&records(&scratch), "exiting")["reason"], "requested");
+}
+
+#[test]
+fn the_linger_restarts_when_the_last_copy_ends() {
+    let scratch = Scratch::new();
+    let (mut keeper, stream) = copy_keeper(&scratch, 600);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(keeper.try_wait().expect("try_wait").is_none());
+    finish_copy(&scratch, stream);
+    let ended = Instant::now();
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(keeper.try_wait().expect("try_wait").is_none());
+    assert!(wait_exit(&mut keeper, Duration::from_secs(5)).success());
+    assert!(ended.elapsed() >= Duration::from_millis(600));
+    assert_eq!(find(&records(&scratch), "exiting")["reason"], "idle");
 }

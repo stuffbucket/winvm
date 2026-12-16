@@ -9,6 +9,7 @@ import {
 import { resolve } from "node:path"
 import * as agent from "./agent"
 import * as agentcmds from "./agentcmds"
+import { forgetAgents } from "./agentpolicy"
 import type { Args } from "./args"
 import {
   imageName,
@@ -285,6 +286,7 @@ export function prune(args: Args): number {
     retireKeeper(name, p)
     rmSync(p.dir, { recursive: true, force: true })
     forgetMachineNote(name)
+    forgetAgents(name)
     console.log(`  removed scratch instance "${name}" (${size})`)
     freedAnything = true
   }
@@ -1588,6 +1590,7 @@ export function destroy(args: Args): number {
   const size = du(instanceDir(name))
   rmSync(instanceDir(name), { recursive: true, force: true })
   forgetMachineNote(name)
+  forgetAgents(name)
   console.log(`destroyed instance "${name}" (${size}; image untouched)`)
   if (!hadSaves) return 0
   if (keepSaves) {
@@ -1884,6 +1887,7 @@ export const COMMANDS: ReadonlySet<string> = new Set([
   "sleep",
   "lock",
   "settings",
+  "agents",
   "note",
   "stow",
   "clock",

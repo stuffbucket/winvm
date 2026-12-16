@@ -6,9 +6,15 @@ import { configDir } from "./xdg"
 
 export interface Settings {
   readonly "viewer.pauseOverlay": boolean
+  readonly "notifications.agentAccess": boolean
+  readonly "notifications.updates": boolean
 }
 
-export const SETTING_DEFAULTS: Settings = { "viewer.pauseOverlay": true }
+export const SETTING_DEFAULTS: Settings = {
+  "viewer.pauseOverlay": true,
+  "notifications.agentAccess": true,
+  "notifications.updates": true,
+}
 
 export type SettingKey = keyof Settings
 
@@ -21,16 +27,33 @@ type Env = Readonly<Record<string, string | undefined>>
 export const settingsPath = (env: Env = process.env): string =>
   resolve(configDir(env), "settings.json")
 
-function readAll(env: Env): Record<string, unknown> {
+type Loaded =
+  | { readonly all: Record<string, unknown> }
+  | { readonly error: string }
+
+function loadAll(env: Env): Loaded {
+  const file = settingsPath(env)
+  let text: string
+  try {
+    text = readFileSync(file, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { all: {} }
+    return { error: `can't read ${file}: ${(error as Error).message}` }
+  }
   let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(settingsPath(env), "utf8"))
+    raw = JSON.parse(text)
   } catch {
-    return {}
+    return { error: `${file} isn't valid JSON` }
   }
   return typeof raw === "object" && raw !== null && !Array.isArray(raw)
-    ? (raw as Record<string, unknown>)
-    : {}
+    ? { all: raw as Record<string, unknown> }
+    : { error: `${file} isn't a JSON object` }
+}
+
+function readAll(env: Env): Record<string, unknown> {
+  const loaded = loadAll(env)
+  return "all" in loaded ? loaded.all : {}
 }
 
 function update(
@@ -85,6 +108,14 @@ export function readSection(name: string, env: Env = process.env): unknown {
   return readAll(env)[name] ?? null
 }
 
+export function loadSection(
+  name: string,
+  env: Env = process.env,
+): { readonly value: unknown } | { readonly error: string } {
+  const loaded = loadAll(env)
+  return "error" in loaded ? loaded : { value: loaded.all[name] ?? null }
+}
+
 export function writeSection(
   name: string,
   value: unknown,
@@ -103,6 +134,12 @@ function sectionCmd(name: string, set: string | undefined): number {
   if (err !== null) {
     console.error(`::error::${err}`)
     return 2
+  }
+  if (set !== undefined && name === "agents") {
+    console.error(
+      "::error::agent access is changed with `winvm agents`, which only narrows it; allowing more is done in the winvm app",
+    )
+    return 1
   }
   if (set !== undefined) {
     let value: unknown

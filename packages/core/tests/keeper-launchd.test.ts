@@ -1,4 +1,14 @@
-import { afterAll, describe, expect, it, mock, spyOn } from "bun:test"
+import "./preload"
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from "bun:test"
+import { spawnSync } from "node:child_process"
 import {
   chmodSync,
   existsSync,
@@ -14,6 +24,7 @@ import { RAMFB, writeDisplay } from "../src/display"
 import { type Entry, readSince, START } from "../src/eventlog"
 import * as host from "../src/host"
 import {
+  KEEPER_PREFIX,
   type KeeperJob,
   type KeeperSpec,
   keeperJob,
@@ -78,6 +89,24 @@ const relaunchLabel = keeperLabel(resolve(root, "home"), RELAUNCH)
 const FAKE_QEMU = resolve(import.meta.dir, "fakes", "qemu.ts")
 const AUTOSAVE = "autosave-launchd"
 const autosaveLabel = keeperLabel(resolve(root, "home"), AUTOSAVE)
+
+const OURS = [VM, SERVED, "launchd-test", RELAUNCH, AUTOSAVE]
+const SCRATCH = /^(\/private)?\/tmp\/wkl-[^/]+\//
+
+beforeAll(() => {
+  if (!enabled) return
+  const launchd = launchctl()
+  for (const job of launchd.labels(KEEPER_PREFIX) ?? []) {
+    if (!OURS.some((name) => job.endsWith(`.${name}`))) continue
+    const printed = spawnSync(
+      "launchctl",
+      ["print", `user/${String(process.getuid?.())}/${job}`],
+      { encoding: "utf8" },
+    ).stdout
+    const plist = /^\tpath = (.*)$/m.exec(printed)?.[1] ?? ""
+    if (SCRATCH.test(plist)) launchd.bootout(job)
+  }
+})
 
 afterAll(async () => {
   if (enabled) {
@@ -180,7 +209,13 @@ describe.if(enabled)("a real launchd keeper job (WINVM_TEST_LAUNCHD=1)", () => {
       },
     }
     const launchd = launchctl()
-    const job = keeperJob({ label, program: keeper, dir, exitTimeout: 20 })
+    const job = keeperJob({
+      label,
+      program: keeper,
+      dir,
+      env: {},
+      exitTimeout: 20,
+    })
     expect(
       (await leasedStart("launchd-test", { launchd, job, spec })).state,
     ).toBe("started")

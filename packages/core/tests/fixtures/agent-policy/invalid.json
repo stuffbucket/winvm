@@ -1,0 +1,141 @@
+[
+  { "name": "not an object", "agents": [], "valid": false },
+  { "name": "an unknown key", "agents": { "extra": 1 }, "valid": false },
+  {
+    "name": "winvm is not an object",
+    "agents": { "winvm": [] },
+    "valid": false
+  },
+  {
+    "name": "instances is not an object",
+    "agents": { "instances": [] },
+    "valid": false
+  },
+  {
+    "name": "an unknown level",
+    "agents": { "winvm": { "mcp": "everything" } },
+    "valid": false
+  },
+  {
+    "name": "a null level",
+    "agents": { "winvm": { "mcp": null } },
+    "valid": false
+  },
+  {
+    "name": "folders is not a list",
+    "agents": { "winvm": { "folders": {} } },
+    "valid": false
+  },
+  {
+    "name": "a folder without ops",
+    "agents": { "winvm": { "folders": [{ "path": "~/x" }] } },
+    "valid": false
+  },
+  {
+    "name": "ops is not a list",
+    "agents": { "winvm": { "folders": [{ "path": "~/x", "ops": "read" }] } },
+    "valid": false
+  },
+  {
+    "name": "an op that isn't a word",
+    "agents": { "winvm": { "folders": [{ "path": "~/x", "ops": [1] }] } },
+    "valid": false
+  },
+  {
+    "name": "a repeated op",
+    "agents": {
+      "winvm": { "folders": [{ "path": "~/x", "ops": ["read", "read"] }] }
+    },
+    "valid": false
+  },
+  {
+    "name": "an unknown op",
+    "agents": {
+      "winvm": { "folders": [{ "path": "~/x", "ops": ["delete"] }] }
+    },
+    "valid": false
+  },
+  {
+    "name": "an unknown folder key",
+    "agents": {
+      "winvm": { "folders": [{ "path": "~/x", "ops": [], "why": 1 }] }
+    },
+    "valid": false
+  },
+  {
+    "name": "a relative path",
+    "agents": { "winvm": { "folders": [{ "path": "x", "ops": [] }] } },
+    "valid": false
+  },
+  {
+    "name": "a .. part",
+    "agents": { "winvm": { "folders": [{ "path": "~/a/../b", "ops": [] }] } },
+    "valid": false
+  },
+  {
+    "name": "an empty part",
+    "agents": { "winvm": { "folders": [{ "path": "~/a//b", "ops": [] }] } },
+    "valid": false
+  },
+  {
+    "name": "a hidden folder",
+    "agents": {
+      "winvm": { "folders": [{ "path": "~/.ssh", "ops": ["read"] }] }
+    },
+    "valid": false
+  },
+  {
+    "name": "the Library folder",
+    "agents": {
+      "winvm": {
+        "folders": [{ "path": "~/Library/Keychains", "ops": ["read"] }]
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "a system folder",
+    "agents": { "winvm": { "folders": [{ "path": "/etc", "ops": ["read"] }] } },
+    "valid": false
+  },
+  {
+    "name": "outside home and /Volumes",
+    "agents": {
+      "winvm": { "folders": [{ "path": "/Users/Shared", "ops": ["read"] }] }
+    },
+    "valid": false
+  },
+  {
+    "name": "the whole disk",
+    "agents": { "winvm": { "folders": [{ "path": "/", "ops": ["read"] }] } },
+    "valid": false
+  },
+  {
+    "name": "a protected folder for one VM",
+    "agents": {
+      "instances": {
+        "vm2": { "folders": [{ "path": "~/Documents", "ops": ["read"] }] }
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "an external drive for one VM",
+    "agents": {
+      "instances": {
+        "vm1": { "folders": [{ "path": "/Volumes/Stick", "ops": ["read"] }] }
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "a null VM layer",
+    "agents": { "instances": { "vm1": null } },
+    "valid": false
+  },
+  {
+    "name": "a bad instance name",
+    "agents": { "instances": { "../x": {} } },
+    "valid": false
+  }
+]

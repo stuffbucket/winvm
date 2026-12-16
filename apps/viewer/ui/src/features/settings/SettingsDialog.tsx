@@ -5,6 +5,9 @@ import { t } from "../../i18n"
 import { Hardware } from "../hardware/Hardware"
 import { Network } from "../hardware/Network"
 import type { MachineInfoView } from "../hardware/useMachineInfo"
+import { AgentAccess } from "./AgentAccess"
+import { Notifications } from "./Notifications"
+import type { SettingsSection } from "./notify"
 import {
   type Policy,
   parsePolicy,
@@ -14,12 +17,14 @@ import {
 
 interface Props {
   readonly instance: string | null
+  readonly names: readonly string[]
   readonly title: string
   readonly machineInfo: MachineInfoView
   readonly pauseOverlay: boolean
   onPauseOverlay(on: boolean): void
   readonly systemKeys: SystemKeys | null
   onAllowSystemKeys(): void
+  readonly focus?: SettingsSection | null
   onClose(): void
 }
 
@@ -38,6 +43,12 @@ export function SettingsDialog(p: Props): JSX.Element {
       alive.current = false
     }
   }, [])
+  useEffect(() => {
+    if (p.focus === undefined || p.focus === null) return
+    dialog.current
+      ?.querySelector(`.${p.focus}`)
+      ?.scrollIntoView({ block: "start" })
+  }, [p.focus])
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload is the count the Try again button raises to read the settings again
   useEffect(() => {
     let gone = false
@@ -233,6 +244,8 @@ export function SettingsDialog(p: Props): JSX.Element {
               </details>
             </>
           )}
+          <Notifications />
+          <AgentAccess names={p.names} />
           {error !== null && (
             <p className="field__hint field__hint--error" role="alert">
               {error}{" "}

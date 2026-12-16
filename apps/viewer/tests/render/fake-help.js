@@ -107,8 +107,7 @@
   })
 
   const claude = {
-    instance: "canvas-test",
-    server: "winvm-canvas-test",
+    server: "winvm",
     clients: [
       {
         id: "claude-code",

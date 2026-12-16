@@ -1,3 +1,4 @@
+import "./preload"
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import {
   mkdirSync,

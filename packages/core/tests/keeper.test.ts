@@ -1,3 +1,4 @@
+import "./preload"
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -26,7 +27,9 @@ import {
   installKeeper,
   type JobInfo,
   KEEPER_PREFIX,
+  KEEPER_PROTOCOL,
   KeeperBusy,
+  keeperEnv,
   keeperHint,
   keeperJob,
   keeperLabel,
@@ -45,6 +48,7 @@ import {
   withOperation,
 } from "../src/operation"
 import { home, pathsFor } from "../src/paths"
+import { settingsPath } from "../src/settings"
 
 let tmp = ""
 
@@ -90,6 +94,7 @@ describe("the keeper's launchd job", () => {
     label: "co.stuffbucket.winvm.keeper.abcd1234.default",
     program: "/k/0123456789ab/winvm-keeper",
     dir: "/i/default/keeper",
+    env: { HOME: "/Users/t" },
   })
 
   it("runs the keeper for one instance directory with the default exit timeout", () => {
@@ -124,10 +129,42 @@ describe("the keeper's launchd job", () => {
       label: "l",
       program: "/k",
       dir: "/d",
+      env: {},
       exitTimeout: 20,
     })
     expect(short.ExitTimeOut).toBe(20)
     expect(short.ProgramArguments.at(-1)).toBe("20")
+  })
+
+  it("hands launchd the CLI's settings and data folders, which a launchd job doesn't inherit", () => {
+    const cli = {
+      HOME: "/Users/t",
+      XDG_CONFIG_HOME: "/tmp/conf",
+      XDG_DATA_HOME: "/tmp/data",
+      WINVM_HOME: "/tmp/state",
+      CLAUDE_CONFIG_DIR: "/tmp/claude",
+      XDG_CACHE_HOME: "relative",
+    }
+    const env = keeperEnv(cli)
+    expect(env).toEqual({
+      HOME: "/Users/t",
+      XDG_CONFIG_HOME: "/tmp/conf",
+      XDG_DATA_HOME: "/tmp/data",
+      WINVM_HOME: "/tmp/state",
+      CLAUDE_CONFIG_DIR: "/tmp/claude",
+    })
+    expect(resolve(env.XDG_CONFIG_HOME ?? "", "winvm", "settings.json")).toBe(
+      settingsPath(cli),
+    )
+    expect(keeperEnv({ HOME: "/Users/t" })).toEqual({
+      HOME: "/Users/t",
+      XDG_CONFIG_HOME: "/Users/t/.config",
+      XDG_DATA_HOME: "/Users/t/.local/share",
+    })
+    expect(
+      keeperJob({ label: "l", program: "/k", dir: "/d", env })
+        .EnvironmentVariables,
+    ).toEqual(env)
   })
 })
 
@@ -162,7 +199,12 @@ describe("plistXml", () => {
 
   it("is a property list plutil accepts, with the same values", () => {
     if (process.platform !== "darwin") return
-    const job = keeperJob({ label: "l", program: "/k", dir: "/d" })
+    const job = keeperJob({
+      label: "l",
+      program: "/k",
+      dir: "/d",
+      env: { XDG_CONFIG_HOME: "/tmp/a&b" },
+    })
     const file = resolve(tmp, "job.plist")
     writeFileSync(file, plistXml(job))
     const json = spawnSync("plutil", ["-convert", "json", "-o", "-", file], {
@@ -441,7 +483,12 @@ describe("starting a keeper job", () => {
     rmSync(short, { recursive: true, force: true })
   })
   const testJob = (dir: string, instance = "default") =>
-    keeperJob({ label: keeperLabel(home(), instance), program: "/k", dir })
+    keeperJob({
+      label: keeperLabel(home(), instance),
+      program: "/k",
+      dir,
+      env: {},
+    })
   const ownDir = (): string => keeperDir(pathsFor("default"))
   const leased = async <T>(
     run: (lease: HeldLease) => Promise<T>,
@@ -591,33 +638,27 @@ describe("keeperRequest", () => {
     rmSync(short, { recursive: true, force: true })
   })
 
-  it("asks for each op with the oldest protocol that has it, so a protocol 2 keeper still kills", async () => {
+  it("asks for every op with the protocol it speaks, so an older keeper refuses each one", async () => {
     const got: Record<string, unknown>[] = []
     const path = resolve(short, "k2.sock")
     const server = await answering(path, (line) => {
       got.push(JSON.parse(line) as Record<string, unknown>)
       return JSON.stringify({ ok: true })
     })
+    const ops = [
+      "kill",
+      "launch",
+      "launch-sidecar",
+      "exit-when-idle",
+      "service",
+      "service-stop",
+      "host-end",
+    ]
     try {
-      for (const op of [
-        "kill",
-        "launch",
-        "launch-sidecar",
-        "exit-when-idle",
-        "service",
-        "service-stop",
-        "host-end",
-      ])
-        await keeperRequest(path, { op })
-      expect(got.map((r) => [r.op, r.protocol])).toEqual([
-        ["kill", 2],
-        ["launch", 2],
-        ["launch-sidecar", 2],
-        ["exit-when-idle", 2],
-        ["service", 3],
-        ["service-stop", 3],
-        ["host-end", 3],
-      ])
+      for (const op of ops) await keeperRequest(path, { op })
+      expect(got.map((r) => [r.op, r.protocol])).toEqual(
+        ops.map((op) => [op, KEEPER_PROTOCOL]),
+      )
     } finally {
       await closing(server)
     }
@@ -632,7 +673,7 @@ describe("keeperRequest", () => {
     })
     try {
       expect(await keeperRequest(path, { op: "hello" })).toEqual({ ok: true })
-      expect(JSON.parse(got)).toEqual({ op: "hello", protocol: 3 })
+      expect(JSON.parse(got)).toEqual({ op: "hello", protocol: 4 })
     } finally {
       await closing(server)
     }

@@ -9,10 +9,16 @@ publish = false
 
 # libc for the kqueue loop, signal masks and pidfile locks; serde and
 # serde_json for spec.json, state.json, the record and the control socket.
+# cap-std and cap-fs-ext confine the file broker's opens to one folder
+# (v4.0.3 is tag commit b7acf8e8807fe3fab991884d2208b7e03d35a409).
+# unicode-normalization gives folder rules the NFC the CLI's String.normalize uses.
 [dependencies]
+cap-fs-ext = "=4.0.3"
+cap-std = "=4.0.3"
 libc = "=0.2.186"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"
+unicode-normalization = "=0.1.26"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

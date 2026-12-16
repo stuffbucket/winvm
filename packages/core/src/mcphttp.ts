@@ -20,7 +20,6 @@ import {
 } from "@modelcontextprotocol/server"
 
 import type { Args } from "./args"
-import { instanceName } from "./args"
 import { releaseVersion } from "./identity"
 import { createServer, type Deps, realDeps, Tools } from "./mcp"
 import { home } from "./paths"
@@ -62,7 +61,10 @@ export function startHttpMcp(o: {
   readonly token?: string
 }): HttpMcpHandle {
   const token = o.token ?? randomBytes(24).toString("base64url")
-  const tools = new Tools(o.deps ?? realDeps(), o.instance)
+  const tools = new Tools(o.deps ?? realDeps(), {
+    instance: o.instance,
+    only: true,
+  })
   const version = releaseVersion()
   const handler = createMcpHandler(
     () =>
@@ -198,7 +200,13 @@ export const parsePort = (value: string | undefined): number => {
 }
 
 export async function serveHttp(args: Args): Promise<number> {
-  const instance = instanceName(args)
+  const instance = args.flags.get("instance")
+  if (instance === undefined) {
+    console.error(
+      "::error::say which VM to share: winvm mcp serve -i name [--port 4241]",
+    )
+    return 2
+  }
   const port = parsePort(args.flags.get("port"))
   const state = httpStatePath()
   let ownership: HttpMcpOwnership

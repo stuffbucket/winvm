@@ -51,7 +51,7 @@ try {
       path: join(VIEWER, "tests/render/fake-tauri.js"),
     })
     await page.goto(
-      `http://127.0.0.1:${server.address().port}/index.html?state=running`,
+      `http://127.0.0.1:${server.address().port}/index.html?state=running&machines=test-build:stopped&agents=${encodeURIComponent(JSON.stringify({ winvm: { folders: [{ path: "~/Downloads", ops: ["read"] }] } }))}`,
     )
     await page.waitForSelector(".machine-picker")
     await page.waitForFunction(
@@ -87,6 +87,44 @@ try {
       bounds.x >= 0 && bounds.y >= 0 && bounds.y + bounds.height <= 801,
       `${scheme}: Settings fits the window`,
     )
+    await page.setViewportSize({ width: 1000, height: 1600 })
+    const agents = page.locator(".agents")
+    await agents.getByText("Every VM", { exact: true }).waitFor()
+    check(
+      await agents
+        .locator("select")
+        .evaluateAll((all) =>
+          all.every((s) => s.value === "off" || s.value === "inherit"),
+        ),
+      `${scheme}: every VM starts off`,
+    )
+    await agents.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(OUT, `${scheme}-agents-off.png`) })
+    const applied = (n) =>
+      page.waitForFunction((k) => window.__agentApplies?.length === k, n)
+    await page
+      .getByLabel("MCP tools access for canvas-test", { exact: true })
+      .selectOption("interact")
+    await applied(1)
+    await page.getByLabel("MCP tools", { exact: true }).selectOption("observe")
+    await applied(2)
+    await agents.getByLabel("Write", { exact: true }).check()
+    await applied(3)
+    await page
+      .getByLabel("cua access for test-build", { exact: true })
+      .selectOption("off")
+    await applied(4)
+    const changes = await page.evaluate(() =>
+      window.__agentApplies.map((a) => a.change),
+    )
+    check(
+      changes.slice(0, 3).every((c) => c?.startsWith("change winvm")) &&
+        changes[3] === null,
+      `${scheme}: widening asks to confirm, narrowing doesn't`,
+    )
+    await agents.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(OUT, `${scheme}-agents.png`) })
+    await page.setViewportSize({ width: 1000, height: 800 })
     await page.getByRole("button", { name: "Done", exact: true }).click()
     await page.waitForSelector(".settings-dialog", { state: "detached" })
     await page.waitForFunction(
@@ -99,6 +137,59 @@ try {
       `${scheme}: native View action opens Details`,
     )
     await page.close()
+    for (const notify of ["not-asked", "denied", "unavailable"]) {
+      const shot = await browser.newPage({
+        viewport: { width: 1000, height: 1600 },
+        colorScheme: scheme,
+        deviceScaleFactor: 2,
+      })
+      shot.on("pageerror", (e) => {
+        console.error(e)
+        failed = true
+      })
+      await shot.addInitScript({
+        path: join(VIEWER, "tests/render/fake-tauri.js"),
+      })
+      await shot.goto(
+        `http://127.0.0.1:${server.address().port}/index.html?state=running&machines=test-build:stopped&notify=${notify}&notifyTarget=settings/notifications`,
+      )
+      const section = shot.locator(".notifications")
+      await section.waitFor()
+      await shot.waitForSelector(".settings-dialog[open]")
+      await section
+        .getByRole("status")
+        .filter({ hasNotText: "Checking" })
+        .waitFor()
+      check(
+        (await section.getByRole("button").count()) ===
+          (notify === "unavailable" ? 0 : 1),
+        `${scheme}: ${notify} offers its one fix`,
+      )
+      await section.scrollIntoViewIfNeeded()
+      await shot.screenshot({
+        path: join(OUT, `${scheme}-notifications-${notify}.png`),
+      })
+      if (notify === "not-asked") {
+        await section
+          .getByRole("button", { name: "Allow Notifications…", exact: true })
+          .click()
+        await section
+          .getByText("winvm can show notifications.", { exact: true })
+          .waitFor()
+        await section.getByLabel("Updates", { exact: true }).uncheck()
+        await shot.waitForFunction(() =>
+          window.__settingWrites?.includes("notifications.updates=false"),
+        )
+        check(
+          (await shot.evaluate(() => window.__notifyAllows)) === 1,
+          `${scheme}: Allow asks macOS once`,
+        )
+        await shot.screenshot({
+          path: join(OUT, `${scheme}-notifications-allowed.png`),
+        })
+      }
+      await shot.close()
+    }
   }
 } finally {
   await browser.close()

@@ -599,19 +599,27 @@ const GROUPS: readonly Group[] = [
     entries: [
       {
         name: "mcp",
-        summary: "the guest as an MCP server for Claude",
+        summary: "your VMs as one MCP server for Claude",
         usage: [
-          "mcp [-i name]",
-          "mcp serve [-i name] [--port 4241]",
-          "mcp install|uninstall claude-code|claude-desktop [-i name] [--json]",
-          "mcp status [-i name] [--json]",
+          "mcp",
+          "mcp serve -i name [--port 4241]",
+          "mcp install|uninstall claude-code|claude-desktop [--json]",
+          "mcp migrate [--json]",
+          "mcp status [--json]",
         ],
         commands: [
-          ["(none)", "the MCP server on stdio (what Claude starts)"],
-          ["serve", "Streamable HTTP on 127.0.0.1"],
+          [
+            "(none)",
+            "the MCP server on stdio for every VM (what Claude starts)",
+          ],
+          ["serve", "Streamable HTTP on 127.0.0.1, for one VM"],
           ["install", "add it to Claude Code or Claude Desktop"],
           ["uninstall", "take it out again"],
+          ["migrate", "replace old winvm-<name> servers with winvm"],
           ["status", "whether Claude Code and Claude Desktop have it"],
+        ],
+        notes: [
+          "Each VM's MCP level (winvm agents) decides which tools work there; every VM starts off. migrate only runs from an installed release of the winvm app.",
         ],
       },
       {
@@ -625,6 +633,9 @@ const GROUPS: readonly Group[] = [
         commands: [
           ["serve", "a computer-use endpoint on 127.0.0.1 (bearer token)"],
           ["run", "a computer-use agent loop that works on <task>"],
+        ],
+        notes: [
+          "Needs the VM's cua level (winvm agents) to be on: serve and run won't start while it's off, and each action is checked against it.",
         ],
       },
       {
@@ -701,6 +712,19 @@ const GROUPS: readonly Group[] = [
         ],
         notes: [
           "Kept in $XDG_CONFIG_HOME/winvm/settings.json (default ~/.config/winvm).",
+        ],
+        more: true,
+      },
+      {
+        name: "agents",
+        summary: "what agents may do in a VM; can only narrow it",
+        usage: [
+          "agents [-i name] [mcp=LEVEL] [cua=LEVEL] [--json]",
+          "agents --check=JSON",
+        ],
+        notes: [
+          "LEVEL is off, observe, interact or full. Everything starts off. Without -i it shows or narrows the levels for every VM; -i narrows one VM.",
+          "Allowing more is done in the winvm app. Mac files are limited to ~/winvm-transfer/<name> unless you allow other folders there.",
         ],
         more: true,
       },

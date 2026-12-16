@@ -1,3 +1,4 @@
+import "./preload"
 import {
   afterEach,
   beforeEach,
@@ -486,7 +487,7 @@ describe("a QEMU started detached, before the keeper", () => {
 describe("whether the keeper protects a VM", () => {
   const hello = (child: number | null, legacy = false): KeeperHello => ({
     pid: 9,
-    protocol: 3,
+    protocol: 4,
     version: "0.1.0",
     child:
       child === null
@@ -1023,7 +1024,7 @@ describe("the control service under the keeper", () => {
       socket.setEncoding("utf8")
       socket.on("data", () => {
         socket.end(
-          `${JSON.stringify({ ok: true, pid: 9, protocol: 3, child: null, service: null, hostEnding: true })}\n`,
+          `${JSON.stringify({ ok: true, pid: 9, protocol: 4, child: null, service: null, hostEnding: true })}\n`,
         )
       })
     })
@@ -1283,6 +1284,7 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
     p: ReturnType<typeof pathsFor>,
     child: number | null,
     kill: (request: Record<string, unknown>) => Record<string, unknown>,
+    service: number | null = null,
   ): Promise<ReturnType<typeof createServer>> => {
     mkdirSync(keeperDir(p), { recursive: true })
     const server = createServer((socket) => {
@@ -1296,6 +1298,7 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
                 pid: 9,
                 protocol: 2,
                 child: child === null ? null : { name: "qemu", pid: child },
+                service: service === null ? null : { pid: service },
               }
             : typeof request.protocol === "number" && request.protocol > 2
               ? {
@@ -1333,18 +1336,19 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
       )
     ).pid
 
-  it("kills its QEMU with a protocol 2 request, never counting a refusal as a kill", async () => {
+  it("refuses a protocol 4 kill, so winvm kills QEMU itself", async () => {
     const p = pathsFor(NAME)
     const pid = await held()
+    const asked: Record<string, unknown>[] = []
     const server = await oldKeeper(p, pid, (request) => {
-      if (request.op !== "kill") return { ok: false, error: "unknown op" }
-      process.kill(pid, "SIGKILL")
+      asked.push(request)
       return { ok: true, pid }
     })
     spyOn(console, "log").mockImplementation(() => undefined)
     try {
       expect(await commands.kill(parseArgs(["-i", NAME]))).toBe(0)
       await until("the QEMU to go", () => !alive(pid))
+      expect(asked).toEqual([])
     } finally {
       await closing(server)
       await releasePidfiles()
@@ -1374,35 +1378,33 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
     }
   }, 15_000)
 
-  it("is asked to exit when it lingers with no QEMU, and the launch goes through a current keeper", async () => {
-    const p = pathsFor(NAME)
-    const asked: Record<string, unknown>[] = []
-    let server: ReturnType<typeof createServer> | null = null
-    server = await oldKeeper(p, null, (request) => {
-      asked.push(request)
-      if (request.op === "exit-when-idle")
-        setTimeout(() => {
-          server?.close()
-          rmSync(keeperSocket(p), { force: true })
-        }, 50)
-      return { ok: true }
-    })
-    try {
-      await leasedLaunch()
-      expect(asked).toEqual([{ op: "exit-when-idle", protocol: 2 }])
-      expect(ops()).toEqual(["launch-sidecar", "launch"])
-    } finally {
-      server.close()
-    }
-  }, 15_000)
-
-  it("is never asked to exit by its own service, which refuses the launch instead", async () => {
+  it("is left to exit when it lingers with no QEMU, and the launch goes through a current keeper", async () => {
     const p = pathsFor(NAME)
     const asked: Record<string, unknown>[] = []
     const server = await oldKeeper(p, null, (request) => {
       asked.push(request)
       return { ok: true }
     })
+    setTimeout(() => {
+      server.close()
+      rmSync(keeperSocket(p), { force: true })
+    }, 300)
+    try {
+      await leasedLaunch()
+      expect(asked).toEqual([])
+      expect(ops()).toEqual(["launch-sidecar", "launch"])
+    } finally {
+      server.close()
+    }
+  }, 15_000)
+
+  it("is left to exit by a service it doesn't run, which then launches through a current keeper", async () => {
+    const p = pathsFor(NAME)
+    const server = await oldKeeper(p, null, () => ({ ok: true }))
+    setTimeout(() => {
+      server.close()
+      rmSync(keeperSocket(p), { force: true })
+    }, 300)
     writeFileSync(
       p.service,
       JSON.stringify({
@@ -1413,8 +1415,39 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
       }),
     )
     try {
-      await expect(leasedLaunch()).rejects.toThrow("older than this winvm")
-      expect(asked.filter((r) => r.op === "exit-when-idle")).toEqual([])
+      await leasedLaunch()
+      expect(ops()).toEqual(["launch-sidecar", "launch"])
+    } finally {
+      server.close()
+    }
+  }, 15_000)
+
+  it("is never waited on by the service it runs, which refuses the launch instead", async () => {
+    const p = pathsFor(NAME)
+    const asked: Record<string, unknown>[] = []
+    const server = await oldKeeper(
+      p,
+      null,
+      (request) => {
+        asked.push(request)
+        return { ok: true }
+      },
+      process.pid,
+    )
+    writeFileSync(
+      p.service,
+      JSON.stringify({
+        pid: process.pid,
+        cli: "",
+        version: "0",
+        startedAt: "",
+      }),
+    )
+    try {
+      await expect(leasedLaunch()).rejects.toThrow(
+        `stop and start the VM "${NAME}" to update its keeper`,
+      )
+      expect(asked).toEqual([])
     } finally {
       server.close()
     }
@@ -1422,7 +1455,7 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
 
   it("says, when its own service refuses a launch, that Windows is stopped and what starts it again", async () => {
     const p = pathsFor(NAME)
-    const server = await oldKeeper(p, null, () => ({ ok: true }))
+    const server = await oldKeeper(p, null, () => ({ ok: true }), process.pid)
     writeFileSync(
       p.service,
       JSON.stringify({

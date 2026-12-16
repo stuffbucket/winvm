@@ -1,0 +1,45 @@
+[
+  {
+    "name": "names match after NFC and lowercasing, as APFS compares them",
+    "agents": {
+      "winvm": {
+        "folders": [
+          { "path": "~/Café", "ops": ["read"] },
+          { "path": "~/ÉTÉ", "ops": ["read", "write"] },
+          { "path": "~/Résumé", "ops": ["read"] }
+        ]
+      }
+    },
+    "queries": [
+      {
+        "path": "~/Café/menu.txt",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/Café",
+        "relative": "menu.txt"
+      },
+      {
+        "path": "~/CAFÉ/x",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/Café",
+        "relative": "x"
+      },
+      { "path": "~/Cafe/x", "op": "read", "allowed": false },
+      {
+        "path": "~/été/x",
+        "op": "write",
+        "allowed": true,
+        "rule": "~/ÉTÉ",
+        "relative": "x"
+      },
+      {
+        "path": "~/Résumé/cv.pdf",
+        "op": "read",
+        "allowed": true,
+        "rule": "~/Résumé",
+        "relative": "cv.pdf"
+      }
+    ]
+  }
+]

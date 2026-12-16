@@ -189,7 +189,7 @@ winvm screenshot -i dev-topic /tmp/s.png
 winvm files open -i dev-topic c
 winvm terminal -i dev-topic --connect --json
 winvm agent -i dev-topic connect --json
-winvm mcp -i dev-topic
+winvm mcp serve -i dev-topic
 winvm diagnose -i dev-topic
 ```
 

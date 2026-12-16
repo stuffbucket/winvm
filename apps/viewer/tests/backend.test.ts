@@ -5,6 +5,7 @@ import {
   downloadWindowsMedia,
   errorMessage,
   isSidecarError,
+  migrateMcpServers,
   normalizeSidecarFailure,
   pickWindowsIso,
   SidecarError,
@@ -318,5 +319,44 @@ describe("errorMessage", () => {
     expect(errorMessage(timeout)).toBe(
       copy("sidecar.timeout", { operation: "status", seconds: "45" }),
     )
+  })
+})
+
+describe("migrateMcpServers", () => {
+  it("runs winvm mcp migrate and logs what it said", async () => {
+    answer = {
+      code: 0,
+      stdout: "Claude Desktop: replaced winvm-demo with winvm.\n",
+      stderr: "",
+    }
+    await migrateMcpServers()
+    expect(asked).toEqual([
+      { cmd: "winvm", args: { args: ["mcp", "migrate"] } },
+      {
+        cmd: "trace",
+        args: {
+          line: "winvm mcp migrate (exit 0): Claude Desktop: replaced winvm-demo with winvm.",
+        },
+      },
+    ])
+  })
+
+  it("logs a failure instead of throwing", async () => {
+    const lines: string[] = []
+    Object.assign(globalThis.window, {
+      __TAURI__: {
+        core: {
+          invoke: (cmd: string, args?: { line?: string }): Promise<unknown> => {
+            if (cmd === "trace") lines.push(args?.line ?? "")
+            return cmd === "winvm"
+              ? rejectLikeTauri("No such file or directory (os error 2)")
+              : Promise.resolve(null)
+          },
+        },
+      },
+    })
+    await migrateMcpServers()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toStartWith("winvm mcp migrate failed: ")
   })
 })

@@ -113,7 +113,7 @@ async function answer(
     case "hello":
       return {
         ok: true,
-        protocol: 3,
+        protocol: 4,
         version: "fake",
         pid: process.pid,
         instance: spec.instance,
