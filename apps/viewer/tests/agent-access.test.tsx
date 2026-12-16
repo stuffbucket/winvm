@@ -94,8 +94,10 @@ describe("the AI Agents tab", () => {
     const fake = new FakeSettings(["dev"])
     fake.touchId = "cancel"
     const host = await render(fake)
+    act(() => button(row(host, "cua"), "Full").focus())
     await choose(host, "cua", "Full")
     expect(pressed(host, "cua")).toEqual(["Off"])
+    expect(document.activeElement?.textContent).toBe("Off")
     expect(problemOf(host, "cua")).toBe("Not changed — Touch ID was cancelled")
     expect(
       row(host, "cua").querySelector('.problem-note[role="status"]'),

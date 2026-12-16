@@ -314,7 +314,7 @@ export function AgentsTab({
   const view = agents.view
   if (view === null)
     return (
-      <SettingsPane title={t("settings.tab.agents")} hint={t("agents.intro")}>
+      <SettingsPane hint={t("agents.intro")}>
         <SettingsGroup label={t("agents.everyVm")}>
           {agents.problem === null ? (
             <SettingsRow label={t("state.loading")} />
@@ -333,7 +333,7 @@ export function AgentsTab({
     ...scoped,
   ]
   return (
-    <SettingsPane title={t("settings.tab.agents")} hint={t("agents.intro")}>
+    <SettingsPane hint={t("agents.intro")}>
       <SettingsGroup label={t("agents.everyVm")}>
         <Unreadable agents={agents} />
         {IFACES.map((iface) => (

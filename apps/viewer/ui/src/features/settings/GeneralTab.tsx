@@ -22,7 +22,7 @@ export function GeneralTab({
   readonly onAllowSystemKeys: () => void
 }): JSX.Element {
   return (
-    <SettingsPane title={t("settings.tab.general")}>
+    <SettingsPane>
       <SettingsGroup label={t("settings.viewer")}>
         {viewer.problem !== null && (
           <ProblemRow problem={viewer.problem} onRetry={viewer.reload} />

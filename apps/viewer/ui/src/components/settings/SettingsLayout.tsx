@@ -34,20 +34,15 @@ export function useRowLabel(label: string | undefined): {
 }
 
 export function SettingsPane({
-  title,
   hint,
   children,
 }: {
-  readonly title: string
   readonly hint?: ReactNode
   readonly children: ReactNode
 }): JSX.Element {
   return (
     <div className="settings-pane">
-      <header className="settings-pane__header">
-        <h3 className="settings-pane__title">{title}</h3>
-        {hint !== undefined && <p className="settings-pane__hint">{hint}</p>}
-      </header>
+      {hint !== undefined && <p className="settings-pane__hint">{hint}</p>}
       {children}
     </div>
   )

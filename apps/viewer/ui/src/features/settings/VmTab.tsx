@@ -101,7 +101,7 @@ export function VmTab({
 }): JSX.Element {
   if (selected === null)
     return (
-      <SettingsPane title={t("settings.tab.vm")}>
+      <SettingsPane>
         <div className="settings-empty">
           <p className="settings-empty__title">{t("settings.noVms")}</p>
           <p className="settings-empty__hint">{t("settings.noVmsHint")}</p>
@@ -109,7 +109,7 @@ export function VmTab({
       </SettingsPane>
     )
   return (
-    <SettingsPane title={t("settings.tab.vm")}>
+    <SettingsPane>
       <SettingsGroup>
         <SettingsRow
           label={t("settings.vmPick")}

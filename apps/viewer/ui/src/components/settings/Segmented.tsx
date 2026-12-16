@@ -1,6 +1,6 @@
 import { Toggle } from "@base-ui/react/toggle"
 import { ToggleGroup } from "@base-ui/react/toggle-group"
-import type { JSX } from "react"
+import { type JSX, useEffect, useRef } from "react"
 
 import { useRowLabel } from "./SettingsLayout"
 
@@ -44,8 +44,15 @@ export function Segmented({
   readonly disabled?: boolean
   readonly label?: string
 }): JSX.Element {
+  const group = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const g = group.current
+    if (g === null || !g.contains(document.activeElement)) return
+    g.querySelector<HTMLElement>("[data-pressed]")?.focus()
+  }, [value])
   return (
     <ToggleGroup
+      ref={group}
       className="segmented"
       value={[value]}
       disabled={disabled}

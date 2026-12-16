@@ -69,7 +69,7 @@ export function SettingsDialog(p: Props): JSX.Element {
   useEffect(() => {
     const d = dialog.current
     d?.showModal()
-    d?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+    d?.querySelector<HTMLElement>("#settings-title")?.focus()
     setHost(d)
   }, [])
   useEffect(() => {
@@ -100,7 +100,11 @@ export function SettingsDialog(p: Props): JSX.Element {
           }}
         >
           <header className="settings-dialog__header">
-            <h2 id="settings-title" className="confirm-dialog__title">
+            <h2
+              id="settings-title"
+              className="confirm-dialog__title settings-dialog__title"
+              tabIndex={-1}
+            >
               {t("settings.title")}
             </h2>
             <Tabs.List className="settings-tabs">

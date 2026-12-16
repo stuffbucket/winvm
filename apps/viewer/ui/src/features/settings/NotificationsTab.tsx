@@ -97,7 +97,7 @@ export function NotificationsTab({
         ? t("notifications.asking")
         : t(`notifications.state.${status.state}`)
   return (
-    <SettingsPane title={t("settings.tab.notifications")}>
+    <SettingsPane>
       <SettingsGroup label={t("notifications.permission")}>
         <SettingsRow
           label={t("notifications.fromWinvm")}

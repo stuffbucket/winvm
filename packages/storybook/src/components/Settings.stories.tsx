@@ -302,7 +302,7 @@ export const GroupWithFooter = story("Group with a footer", () => (
 ))
 
 export const Pane = story("Pane with two groups", ({ view }) => (
-  <SettingsPane title={t("settings.tab.agents")} hint={t("agents.intro")}>
+  <SettingsPane hint={t("agents.intro")}>
     <SettingsGroup label={t("agents.everyVm")}>
       <Levels view={view} label={t("agents.mcp")} value="observe" />
       <Levels view={view} label={t("agents.cua")} value="off" />

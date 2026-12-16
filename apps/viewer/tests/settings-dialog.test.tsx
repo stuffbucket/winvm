@@ -92,6 +92,7 @@ describe("which tab opens", () => {
       names: ["work", "build"],
     })
     expect(selectedTab(host)).toBe("VM")
+    expect(document.activeElement?.id).toBe("settings-title")
     expect(fake.calls).toContainEqual(["config", "-i", "build", "--json"])
     expect(row(host, "Settings for").textContent).toContain("build")
   })

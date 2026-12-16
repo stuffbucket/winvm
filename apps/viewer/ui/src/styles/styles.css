@@ -2427,28 +2427,24 @@ html[data-os="macos"] .toolbar {
   color: var(--text-strong);
   border-block-end-color: var(--accent);
 }
+.settings-tabs__tab:focus {
+  outline: none;
+}
 .settings-tabs__tab:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: calc(var(--focus-ring-offset) * -1);
-  border-radius: var(--radius-chip);
+  outline-offset: calc(
+    (var(--focus-ring-offset) + var(--border-width-thick)) *
+    -1
+  );
+}
+.settings-dialog__title:focus {
+  outline: none;
 }
 
 .settings-pane {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-}
-.settings-pane__header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.settings-pane__title {
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: var(--weight-lg);
-  line-height: var(--leading-lg);
-  color: var(--text-strong);
 }
 .settings-pane__hint,
 .settings-group__hint,
@@ -2686,8 +2682,8 @@ html[data-os="macos"] .toolbar {
   white-space: nowrap;
   cursor: pointer;
 }
-.segmented__item:hover {
-  color: var(--text-strong);
+.segmented__item:not([data-pressed]):hover {
+  background: var(--surface-control);
 }
 .segmented__item[data-pressed] {
   background: var(--surface-card);
