@@ -110,7 +110,7 @@ fn widens(before: &Policy, after: &Policy) -> bool {
     higher || !after.grants().is_subset(&before.grants())
 }
 
-fn config_dir(var: impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
+pub(crate) fn config_dir(var: impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
     if let Some(xdg) = var("XDG_CONFIG_HOME").filter(|v| Path::new(v).is_absolute()) {
         return Ok(PathBuf::from(xdg).join("winvm"));
     }
@@ -120,7 +120,7 @@ fn config_dir(var: impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
     Ok(PathBuf::from(home).join(".config").join("winvm"))
 }
 
-fn read_all(file: &Path) -> Result<Map<String, Value>, String> {
+pub(crate) fn read_all(file: &Path) -> Result<Map<String, Value>, String> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
