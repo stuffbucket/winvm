@@ -34,3 +34,4 @@ fake("launchctl", "launchctl.ts")
 install("ioreg", `echo '"HIDIdleTime" = 3600000000000'`)
 process.env.PATH = `${bin}:${process.env.PATH ?? ""}`
 process.env.XDG_DATA_HOME = resolve(bin, "data")
+process.env.XDG_CONFIG_HOME = resolve(bin, "config")

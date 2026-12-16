@@ -118,6 +118,7 @@ export interface MacGrant {
   readonly root: string
   readonly relative: string
   readonly op: Op
+  readonly from: Source
   readonly protectedByMacOS: boolean
 }
 
@@ -130,6 +131,11 @@ const IFACE_NAME: Readonly<Record<Iface, string>> = {
   cua: "cua",
 }
 
+const ACTION_WORD: Readonly<Record<Iface, string>> = {
+  mcp: "tool",
+  cua: "action",
+}
+
 const rank = (l: Level): number => LEVELS.indexOf(l)
 
 const isLevel = (v: unknown): v is Level =>
@@ -138,8 +144,8 @@ const isLevel = (v: unknown): v is Level =>
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
 
-const ONLY_USER =
-  "Only the user can allow more, in the winvm app; an agent can't change this."
+export const ONLY_USER =
+  "Only the user can change this, in winvm → Settings → AI agents. Don't try to work around it with another tool, the winvm CLI or the settings file; tell the user what you need instead."
 
 function homeOf(env: Env): string {
   const h = env.HOME
@@ -411,30 +417,54 @@ const badInstance = (instance: string): Denial => ({
   reason: `"${instance}" isn't an instance name`,
 })
 
-function decide(
+const broken = (loaded: Loaded): Denial | null =>
+  loaded.error === null
+    ? null
+    : { allowed: false, reason: `${loaded.error}. ${ONLY_USER}` }
+
+function gate(
   loaded: Loaded,
   iface: Iface,
   instance: string,
-  action: string,
+  needs: Needed,
+  what: string,
 ): Decision {
-  if (loaded.error !== null) return { allowed: false, reason: loaded.error }
+  const bad = broken(loaded)
+  if (bad !== null) return bad
   if (!isValidInstanceName(instance)) return badInstance(instance)
-  const table: Readonly<Record<string, Needed>> = REQUIRES[iface]
-  const needs = Object.hasOwn(table, action) ? table[action] : undefined
-  if (needs === undefined)
-    return {
-      allowed: false,
-      reason: `"${action}" isn't a ${IFACE_NAME[iface]} action winvm knows, so it's off`,
-    }
   const { level } = levelIn(loaded.policy, iface, instance)
   if (rank(level) >= rank(needs)) return { allowed: true, level }
   return {
     allowed: false,
     reason:
       level === "off"
-        ? `Agents can't use "${instance}" through ${IFACE_NAME[iface]}: access is off. ${ONLY_USER}`
-        : `"${action}" needs ${needs} access to "${instance}", and agents have ${level} access through ${IFACE_NAME[iface]}. ${ONLY_USER}`,
+        ? `AI agent access is off for the VM "${instance}" (${IFACE_NAME[iface]}), so ${what} was refused. ${ONLY_USER}`
+        : `${what} was refused on the VM "${instance}": it needs ${needs} access, and AI agents have ${level} access there (${IFACE_NAME[iface]}). ${ONLY_USER}`,
   }
+}
+
+function decide(
+  loaded: Loaded,
+  iface: Iface,
+  instance: string,
+  action: string,
+): Decision {
+  const table: Readonly<Record<string, Needed>> = REQUIRES[iface]
+  const needs = Object.hasOwn(table, action) ? table[action] : undefined
+  if (needs === undefined)
+    return (
+      broken(loaded) ?? {
+        allowed: false,
+        reason: `"${action}" isn't a ${IFACE_NAME[iface]} ${ACTION_WORD[iface]} winvm knows, so it's off`,
+      }
+    )
+  return gate(
+    loaded,
+    iface,
+    instance,
+    needs,
+    `the ${action} ${ACTION_WORD[iface]}`,
+  )
 }
 
 function decideMac(
@@ -444,7 +474,8 @@ function decideMac(
   op: Op,
   env: Env,
 ): MacDecision {
-  if (loaded.error !== null) return { allowed: false, reason: loaded.error }
+  const bad = broken(loaded)
+  if (bad !== null) return bad
   if (!isValidInstanceName(instance)) return badInstance(instance)
   if (!isPlain(path))
     return {
@@ -456,7 +487,7 @@ function decideMac(
   if (denied !== null)
     return {
       allowed: false,
-      reason: `${path}: ${denied} always off-limits to agents, whatever the settings.`,
+      reason: `${path}: ${denied} always off-limits to AI agents, whatever the settings. Don't try to work around it; tell the user what you need instead.`,
     }
   const protectedByMacOS = isMacOSProtected(abs, env)
   let best: { readonly rule: Rule; readonly root: readonly string[] } | null =
@@ -471,18 +502,19 @@ function decideMac(
   if (best === null)
     return {
       allowed: false,
-      reason: `Agents may not ${verb} ${path} for "${instance}"; its transfer folder is ${transferFolder(instance)}. ${ONLY_USER}`,
+      reason: `AI agents may not ${verb} ${path} for the VM "${instance}"; its transfer folder is ${transferFolder(instance)}. ${ONLY_USER}`,
     }
   if (!best.rule.ops.includes(op))
     return {
       allowed: false,
-      reason: `Agents may not ${verb} ${best.rule.path} for "${instance}". ${ONLY_USER}`,
+      reason: `AI agents may not ${verb} ${best.rule.path} for the VM "${instance}". ${ONLY_USER}`,
     }
   return {
     allowed: true,
     root: `/${best.root.join("/")}`,
     relative: abs.slice(best.root.length).join("/"),
     op,
+    from: best.rule.from,
     protectedByMacOS,
   }
 }
@@ -494,6 +526,15 @@ export function authorize(
   env: Env = process.env,
 ): Decision {
   return decide(loadPolicy(env), iface, instance, action)
+}
+
+export function admit(
+  iface: Iface,
+  instance: string,
+  what: string,
+  env: Env = process.env,
+): Decision {
+  return gate(loadPolicy(env), iface, instance, "observe", what)
 }
 
 export function macAccess(

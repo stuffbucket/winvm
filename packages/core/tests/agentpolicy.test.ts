@@ -8,7 +8,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
-
+import { CUA_EXTRAS, MCP_TOOLS, type McpTool } from "../src/agentnames"
 import {
   agentsCmd,
   authorize,
@@ -20,7 +20,6 @@ import {
   macAccess,
   REQUIRES,
 } from "../src/agentpolicy"
-import { CUA_EXTRAS, MCP_TOOLS, type McpTool } from "../src/agentnames"
 import { parseArgs } from "../src/args"
 import { ACTIONS } from "../src/cua"
 import { EXTRA_TOOLS } from "../src/cuacmds"
@@ -192,6 +191,7 @@ describe("Mac folders", () => {
       root: `${HOME}/winvm-transfer/test`,
       relative: "a/b.txt",
       op: "write",
+      from: "built-in",
       protectedByMacOS: false,
     })
     for (const other of [
