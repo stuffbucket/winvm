@@ -73,7 +73,7 @@ export interface AgentsView {
 
 const EMPTY: AgentPolicy = { winvm: { folders: [] }, instances: {} }
 
-function parseView(stdout: string): AgentsView | null {
+export function parseView(stdout: string): AgentsView | null {
   try {
     const v = ViewSchema.safeParse(JSON.parse(stdout)).data
     if (v === undefined) return null
