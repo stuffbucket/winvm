@@ -224,6 +224,15 @@ function tauri(): TauriGlobal {
 export const winvm = (...args: string[]): Promise<Output> =>
   sidecar("winvm", { args }, args[0] ?? "winvm")
 
+export async function migrateMcpServers(): Promise<void> {
+  try {
+    const out = await winvm("mcp", "migrate")
+    trace(`winvm mcp migrate (exit ${String(out.code)}): ${outputText(out)}`)
+  } catch (error: unknown) {
+    trace(`winvm mcp migrate failed: ${errorMessage(error)}`)
+  }
+}
+
 export const newOpId = (): string => crypto.randomUUID()
 
 export type OpReading =

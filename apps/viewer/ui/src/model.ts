@@ -432,7 +432,6 @@ export type ClaudeClient = z.infer<typeof ClaudeClient>
 export type ClaudeClientId = z.infer<typeof ClaudeClientId>
 
 const ClaudeStatus = z.object({
-  instance: z.string(),
   server: z.string(),
   clients: z.array(ClaudeClient),
 })

@@ -10,7 +10,6 @@ import type { ClaudeClient, ClaudeClientId, Share } from "../../model"
 import { parseClaudeChange, parseClaudeStatus } from "../../model"
 
 interface SharePanelProps {
-  readonly instance: string
   readonly guestReady: boolean
   readonly share: Share | null
   readonly starting: boolean
@@ -169,7 +168,6 @@ function ClientRow({
 }
 
 export function SharePanel({
-  instance,
   guestReady,
   share,
   starting,
@@ -186,7 +184,7 @@ export function SharePanel({
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      const out = await winvm("mcp", "status", "-i", instance, "--json")
+      const out = await winvm("mcp", "status", "--json")
       const got = parseClaudeStatus(out.stdout)
       setClients(got?.clients ?? [])
       setProblem(
@@ -198,7 +196,7 @@ export function SharePanel({
       setClients([])
       setProblem(`${t("claude.statusError")} ${String(e)}`)
     }
-  }, [instance])
+  }, [])
 
   useEffect(() => {
     void refresh()
@@ -213,7 +211,7 @@ export function SharePanel({
     setProblem(null)
     setBusy({ id, verb })
     try {
-      const out = await winvm("mcp", verb, id, "-i", instance, "--json")
+      const out = await winvm("mcp", verb, id, "--json")
       const got = parseClaudeChange(out.stdout)
       if (got === null) setProblem(outputText(out))
       else if (!got.ok) setProblem(got.error)

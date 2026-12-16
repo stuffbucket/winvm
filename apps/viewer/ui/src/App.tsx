@@ -1257,7 +1257,6 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
         >
           {open.id === "share" && (
             <SharePanel
-              instance={w.name}
               guestReady={guestReady}
               share={activeShare}
               starting={sharing.starting}

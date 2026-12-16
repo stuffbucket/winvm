@@ -374,10 +374,9 @@ describe("parseShare", () => {
 
 describe("parseClaudeStatus", () => {
   const out = JSON.stringify({
-    instance: "mcp-test",
-    server: "winvm-mcp-test",
+    server: "winvm",
     command: "/x/bun",
-    args: ["/x/apps/cli/src/winvm.ts", "mcp", "-i", "mcp-test"],
+    args: ["/x/apps/cli/src/winvm.ts", "mcp"],
     env: { WINVM_HOME: "/x/state" },
     from: "source",
     clients: [
@@ -402,7 +401,7 @@ describe("parseClaudeStatus", () => {
 
   it("reads which Claude apps have the server", () => {
     const s = parseClaudeStatus(out)
-    expect(s?.server).toBe("winvm-mcp-test")
+    expect(s?.server).toBe("winvm")
     expect(s?.clients.map((c) => [c.id, c.added, c.current])).toEqual([
       ["claude-code", false, false],
       ["claude-desktop", true, true],
@@ -422,7 +421,7 @@ describe("parseClaudeChange", () => {
     const done = {
       ok: true,
       client: "claude-desktop",
-      server: "winvm-x",
+      server: "winvm",
       changed: true,
       config: "/x",
       backup: "/x.bak",
@@ -436,8 +435,7 @@ describe("parseClaudeChange", () => {
     })
     const refused = {
       ok: false as const,
-      error:
-        "say which: winvm mcp install claude-code|claude-desktop [-i name]",
+      error: "say which: winvm mcp install claude-code|claude-desktop",
     }
     expect(parseClaudeChange(JSON.stringify(refused))).toEqual(refused)
     expect(parseClaudeChange("")).toBeNull()
