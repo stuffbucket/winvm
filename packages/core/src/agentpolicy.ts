@@ -2,6 +2,7 @@ import { statSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, resolve } from "node:path"
 
+import type { CuaExtra, McpTool } from "./agentnames"
 import type { Args } from "./args"
 import { isValidInstanceName } from "./args"
 import type { ActionName } from "./cua"
@@ -20,28 +21,7 @@ export type Iface = (typeof IFACES)[number]
 export const OPS = ["read", "write"] as const
 export type Op = (typeof OPS)[number]
 
-export const MCP_TOOLS = [
-  "screenshot",
-  "click",
-  "double_click",
-  "right_click",
-  "move",
-  "drag",
-  "scroll",
-  "type",
-  "key",
-  "find_and_click",
-  "find_text",
-  "run",
-  "list_files",
-  "copy_to_windows",
-  "copy_from_windows",
-  "status",
-] as const
-export type McpTool = (typeof MCP_TOOLS)[number]
-
-export const CUA_EXTRAS = ["ui_find", "ui_click", "ocr_find"] as const
-export type CuaAction = ActionName | (typeof CUA_EXTRAS)[number] | "info"
+export type CuaAction = ActionName | CuaExtra | "info"
 
 interface ActionOf {
   readonly mcp: McpTool

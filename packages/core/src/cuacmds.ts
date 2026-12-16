@@ -35,6 +35,7 @@ import { resolve } from "node:path"
 
 import type Anthropic from "@anthropic-ai/sdk"
 
+import { CUA_EXTRAS, type CuaExtra, isCuaExtra } from "./agentnames"
 import type { Args } from "./args"
 import { instanceName } from "./args"
 import type { Block, Result, Size } from "./cua"
@@ -149,9 +150,11 @@ export const EXTRA_TOOLS = [
       additionalProperties: false,
     },
   },
-] as const
-
-export const EXTRA_NAMES: readonly string[] = EXTRA_TOOLS.map((t) => t.name)
+] as const satisfies readonly {
+  readonly name: CuaExtra
+  readonly description: string
+  readonly input_schema: Readonly<Record<string, unknown>>
+}[]
 
 export function selectorFrom(
   input: Readonly<Record<string, unknown>>,
@@ -303,7 +306,7 @@ export class Extras {
       }
       default:
         return text(
-          `unknown extra action "${action}" (have ${EXTRA_NAMES.join(", ")})`,
+          `unknown extra action "${action}" (have ${CUA_EXTRAS.join(", ")})`,
           true,
         )
     }
@@ -603,7 +606,7 @@ export async function run(args: Args): Promise<number> {
         }
         const res: Result = isComputer
           ? await computer.run(call.name, input)
-          : EXTRA_NAMES.includes(call.name) && useExtras
+          : isCuaExtra(call.name) && useExtras
             ? await extras.run(call.name, input)
             : text(`unknown tool "${call.name}"`, true)
         record(call.name, res.ms.total ?? 0)

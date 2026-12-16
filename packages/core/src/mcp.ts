@@ -13,6 +13,7 @@ import {
 import { serveStdio } from "@modelcontextprotocol/server/stdio"
 
 import * as agent from "./agent"
+import type { McpTool } from "./agentnames"
 import { folderOf, formatListing, getTree, putTree } from "./agentcmds"
 import type { Args } from "./args"
 import type { Block, Result } from "./cua"
@@ -155,7 +156,7 @@ export interface ToolResult {
 type SchemaProperties = Readonly<Record<string, JsonSchemaType>>
 
 interface ToolDef {
-  readonly name: string
+  readonly name: McpTool
   readonly title: string
   readonly description: string
   readonly inputSchema: JsonSchemaType
