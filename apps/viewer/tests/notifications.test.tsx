@@ -111,7 +111,7 @@ async function render(
 const statusText = (host: HTMLElement): string =>
   host.querySelector('[role="status"]')?.textContent ?? ""
 const buttons = (host: HTMLElement): string[] =>
-  [...host.querySelectorAll("button")].map((b) => b.textContent ?? "")
+  [...host.querySelectorAll("button")].map((b) => b.textContent)
 const box = (host: HTMLElement, label: string): HTMLInputElement => {
   const found = [...host.querySelectorAll("label")].find(
     (l) => l.textContent === label,

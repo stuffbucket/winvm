@@ -69,7 +69,9 @@ const realChannel = (): Channel => ({
   env: process.env,
   answerMs: ANSWER_MS,
   alive: processAlive,
-  sleep: async (ms) => await Bun.sleep(ms),
+  sleep: async (ms) => {
+    await Bun.sleep(ms)
+  },
 })
 
 function readJson(file: string): unknown {

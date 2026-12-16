@@ -47,7 +47,7 @@ export function SettingsDialog(p: Props): JSX.Element {
     if (p.focus === undefined || p.focus === null) return
     dialog.current
       ?.querySelector(`.${p.focus}`)
-      ?.scrollIntoView?.({ block: "start" })
+      ?.scrollIntoView({ block: "start" })
   }, [p.focus])
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload is the count the Try again button raises to read the settings again
   useEffect(() => {
