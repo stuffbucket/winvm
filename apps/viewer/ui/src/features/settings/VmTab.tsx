@@ -110,7 +110,7 @@ export function VmTab({
     )
   return (
     <SettingsPane title={t("settings.tab.vm")}>
-      <SettingsGroup label={t("settings.vm")}>
+      <SettingsGroup>
         <SettingsRow
           label={t("settings.vmPick")}
           control={

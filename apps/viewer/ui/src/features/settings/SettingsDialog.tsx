@@ -67,8 +67,10 @@ export function SettingsDialog(p: Props): JSX.Element {
   }
 
   useEffect(() => {
-    dialog.current?.showModal()
-    setHost(dialog.current)
+    const d = dialog.current
+    d?.showModal()
+    d?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+    setHost(d)
   }, [])
   useEffect(() => {
     if (p.focus === undefined || p.focus === null) return
@@ -110,20 +112,20 @@ export function SettingsDialog(p: Props): JSX.Element {
             </Tabs.List>
           </header>
           <div ref={body} className="settings-dialog__body">
-            <Tabs.Panel value="general">
+            <Tabs.Panel value="general" className="settings-dialog__tab">
               <GeneralTab
                 viewer={p.viewer}
                 systemKeys={p.systemKeys}
                 onAllowSystemKeys={p.onAllowSystemKeys}
               />
             </Tabs.Panel>
-            <Tabs.Panel value="notifications">
+            <Tabs.Panel value="notifications" className="settings-dialog__tab">
               <NotificationsTab viewer={p.viewer} />
             </Tabs.Panel>
-            <Tabs.Panel value="agents">
+            <Tabs.Panel value="agents" className="settings-dialog__tab">
               <AgentsTab agents={agents} />
             </Tabs.Panel>
-            <Tabs.Panel value="vm">
+            <Tabs.Panel value="vm" className="settings-dialog__tab">
               <VmTab
                 names={p.names}
                 selected={selected}

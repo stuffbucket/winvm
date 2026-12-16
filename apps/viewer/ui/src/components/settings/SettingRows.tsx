@@ -59,16 +59,12 @@ export function NumberRow({
   min,
   max,
   step = 1,
-  unit,
-  inputLabel = label,
   write,
 }: RowText & {
   readonly value: number | null
   readonly min: number
   readonly max?: number
   readonly step?: number
-  readonly unit?: string
-  readonly inputLabel?: string
   readonly write: (next: number) => Promise<void>
 }): JSX.Element {
   const save = useSave()
@@ -109,9 +105,8 @@ export function NumberRow({
             min={min}
             max={max}
             step={step}
-            unit={unit}
             disabled={disabled}
-            label={inputLabel}
+            label={label}
             decrementLabel={t("settings.decrease", { what: label })}
             incrementLabel={t("settings.increase", { what: label })}
             onValueChange={setDraft}

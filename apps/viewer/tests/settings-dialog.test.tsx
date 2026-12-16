@@ -164,6 +164,36 @@ describe("the VM tab", () => {
     expect(problemOf(host, keep)).toContain("Couldn't save that setting")
   })
 
+  test("saves a typed number on Enter, kept within its range, and once", async () => {
+    const fake = new FakeSettings(["work"])
+    const host = await render(fake, { instance: "work", names: ["work"] })
+    const field = row(host, "Idle minutes before saving").querySelector("input")
+    if (field === null) throw new Error("no field")
+    await act(async () => {
+      field.focus()
+      Reflect.set(HTMLInputElement.prototype, "value", "0", field)
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      )
+      await Promise.resolve()
+    })
+    await settle()
+    const written = [
+      ["config", "-i", "work", "autosave.idleMinutes=1", "--json"],
+    ]
+    expect(fake.writes("config")).toEqual(written)
+    await act(async () => {
+      field.blur()
+      await Promise.resolve()
+    })
+    await settle()
+    expect(fake.writes("config")).toEqual(written)
+  })
+
   test("a VM that can't be read says so, with a way to try again, and invents nothing", async () => {
     const fake = new FakeSettings(["work"])
     fake.vms = []

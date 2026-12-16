@@ -55,13 +55,11 @@ export function Hardware({
             write={(cpus) => view.setSize({ cpus })}
           />
           <NumberRow
-            label={t("hardware.memory")}
-            inputLabel={t("hardware.memoryGB")}
+            label={t("hardware.memoryGB")}
             value={toGB(info.hardware.next.memoryMiB)}
             min={toGB(info.hardware.limits.memoryMiB.min)}
             max={toGB(info.hardware.limits.memoryMiB.max)}
             step={toGB(info.hardware.limits.memoryMiB.step)}
-            unit={t("hardware.gb")}
             write={(gb) => view.setSize({ memoryMiB: fromGB(gb) })}
           />
           {info.hardware.diskBytes !== null && (
