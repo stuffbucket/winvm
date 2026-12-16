@@ -618,6 +618,9 @@ const GROUPS: readonly Group[] = [
           ["migrate", "replace old winvm-<name> servers with winvm"],
           ["status", "whether Claude Code and Claude Desktop have it"],
         ],
+        notes: [
+          "Each VM's MCP level (winvm agents) decides which tools work there; every VM starts off. migrate only runs from an installed release of the winvm app.",
+        ],
       },
       {
         name: "cua",
@@ -630,6 +633,9 @@ const GROUPS: readonly Group[] = [
         commands: [
           ["serve", "a computer-use endpoint on 127.0.0.1 (bearer token)"],
           ["run", "a computer-use agent loop that works on <task>"],
+        ],
+        notes: [
+          "Needs the VM's cua level (winvm agents) to be on: serve and run won't start while it's off, and each action is checked against it.",
         ],
       },
       {
