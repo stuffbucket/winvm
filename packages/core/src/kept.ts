@@ -216,6 +216,7 @@ const sleep = async (ms: number): Promise<void> => {
 }
 
 const OPEN_MS = 5000
+const LINGER_MS = 10_000
 
 async function untilGone(p: Paths, deadline: number): Promise<boolean> {
   while (Date.now() <= deadline) {
@@ -275,15 +276,12 @@ export async function openKeeper(
         !servingHere(p)
       ) {
         retired = true
-        deadline = Date.now() + OPEN_MS
-        await keeperRequest(keeperSocket(p), { op: "exit-when-idle" }).catch(
-          () => null,
-        )
+        deadline = Date.now() + LINGER_MS + OPEN_MS
         if (await untilGone(p, deadline)) break
       }
       if (hello !== null)
         throw new Error(
-          `the keeper running for "${name}" speaks protocol ${String(hello.protocol)}, older than this winvm's ${String(KEEPER_PROTOCOL)}; it exits once its VM is stopped`,
+          `the keeper running for "${name}" speaks protocol ${String(hello.protocol)}, older than this winvm's ${String(KEEPER_PROTOCOL)}; stop and start the VM "${name}" to update its keeper`,
         )
       if (Date.now() > deadline)
         throw new Error(

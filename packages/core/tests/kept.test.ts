@@ -1333,18 +1333,19 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
       )
     ).pid
 
-  it("kills its QEMU with a protocol 2 request, never counting a refusal as a kill", async () => {
+  it("refuses a protocol 4 kill, so winvm kills QEMU itself", async () => {
     const p = pathsFor(NAME)
     const pid = await held()
+    const asked: Record<string, unknown>[] = []
     const server = await oldKeeper(p, pid, (request) => {
-      if (request.op !== "kill") return { ok: false, error: "unknown op" }
-      process.kill(pid, "SIGKILL")
+      asked.push(request)
       return { ok: true, pid }
     })
     spyOn(console, "log").mockImplementation(() => undefined)
     try {
       expect(await commands.kill(parseArgs(["-i", NAME]))).toBe(0)
       await until("the QEMU to go", () => !alive(pid))
+      expect(asked).toEqual([])
     } finally {
       await closing(server)
       await releasePidfiles()
@@ -1374,22 +1375,20 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
     }
   }, 15_000)
 
-  it("is asked to exit when it lingers with no QEMU, and the launch goes through a current keeper", async () => {
+  it("is left to exit when it lingers with no QEMU, and the launch goes through a current keeper", async () => {
     const p = pathsFor(NAME)
     const asked: Record<string, unknown>[] = []
-    let server: ReturnType<typeof createServer> | null = null
-    server = await oldKeeper(p, null, (request) => {
+    const server = await oldKeeper(p, null, (request) => {
       asked.push(request)
-      if (request.op === "exit-when-idle")
-        setTimeout(() => {
-          server?.close()
-          rmSync(keeperSocket(p), { force: true })
-        }, 50)
       return { ok: true }
     })
+    setTimeout(() => {
+      server.close()
+      rmSync(keeperSocket(p), { force: true })
+    }, 300)
     try {
       await leasedLaunch()
-      expect(asked).toEqual([{ op: "exit-when-idle", protocol: 2 }])
+      expect(asked).toEqual([])
       expect(ops()).toEqual(["launch-sidecar", "launch"])
     } finally {
       server.close()
@@ -1413,8 +1412,10 @@ describe("a keeper from phase 3, which speaks protocol 2", () => {
       }),
     )
     try {
-      await expect(leasedLaunch()).rejects.toThrow("older than this winvm")
-      expect(asked.filter((r) => r.op === "exit-when-idle")).toEqual([])
+      await expect(leasedLaunch()).rejects.toThrow(
+        `stop and start the VM "${NAME}" to update its keeper`,
+      )
+      expect(asked).toEqual([])
     } finally {
       server.close()
     }

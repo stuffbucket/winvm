@@ -13,7 +13,7 @@ import {
 import { resolve } from "node:path"
 
 import { buildIdentity } from "./identity"
-import { keeperRequest, protocolFor } from "./keeper"
+import { KEEPER_PROTOCOL, keeperRequest } from "./keeper"
 import {
   callerUmask,
   type KeeperHello,
@@ -334,7 +334,7 @@ export async function ensureService(
   if (
     o.start === undefined &&
     hello !== null &&
-    hello.protocol >= protocolFor("service")
+    hello.protocol >= KEEPER_PROTOCOL
   )
     return await keptService(name, p, hello, current, o.timeoutMs ?? 10_000)
   const seen = readRecord(p)
