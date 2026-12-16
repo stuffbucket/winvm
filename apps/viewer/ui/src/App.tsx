@@ -391,7 +391,12 @@ export function App({ fixtureLabel = null }: AppProps = {}): JSX.Element {
     overlayBytes: w.status?.overlayBytes ?? null,
   }
   const sharedFolder = useSharedFolder(w.name, phase, guestReady, detailsOpen)
-  const machineInfo = useMachineInfo(w.name, phase, guestReady, detailsOpen)
+  const machineInfo = useMachineInfo(
+    w.name,
+    phase,
+    guestReady,
+    detailsOpen && !settingsOpen,
+  )
 
   const run = (verb: Verb, arg?: string): void => {
     if (verb === "start") setStartedFrom(phase)
