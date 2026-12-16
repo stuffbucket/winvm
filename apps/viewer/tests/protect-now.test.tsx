@@ -147,6 +147,7 @@ function fakeApp(world: World): void {
       world.protection = "kept"
       return Promise.resolve(world.start)
     }
+    if (args[0] === "info") return new Promise(() => undefined)
     return Promise.resolve({ code: 1, stdout: "", stderr: "" })
   }
   Object.assign(window, { __TAURI__: { core: { invoke } } })

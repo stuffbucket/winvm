@@ -10,6 +10,8 @@ const { createRoot } = await import("react-dom/client")
 const { Hardware } = await import("../ui/src/features/hardware/Hardware")
 const { Network } = await import("../ui/src/features/hardware/Network")
 const info = await import("../ui/src/features/hardware/info")
+const { failure } = await import("../ui/src/components/settings/save")
+const { button, press, problemOf, statusOf } = await import("./settings-dom")
 const { useMachineInfo } = await import(
   "../ui/src/features/hardware/useMachineInfo"
 )
@@ -79,7 +81,10 @@ const view = (
     info: i,
     error: null,
     working: false,
-    setSize: (s) => sizes.push(s),
+    setSize: (s) => {
+      sizes.push(s)
+      return Promise.resolve()
+    },
     ...over,
     sizes,
   }
@@ -208,51 +213,21 @@ describe("the Hardware part", () => {
     expect(host.textContent).not.toContain("Applies the next time")
   })
 
-  it("writes a stepper press as the whole size, once it settles", async () => {
+  const field = (host: HTMLElement, label: string): string | undefined =>
+    host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value
+
+  it("writes a stepper press at once, only the size it changes", async () => {
     const v = view(parsed())
     const host = render(<Hardware view={v} />)
-    const more = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="More"]',
-    )
-    expect(more).not.toBeNull()
-    act(() => {
-      more?.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
-      )
-      more?.dispatchEvent(
-        new PointerEvent("pointerup", { bubbles: true, button: 0 }),
-      )
-      more?.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }))
-    })
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 700))
-    })
-    expect(v.sizes).toEqual([{ cpus: 7, memoryMiB: 8192 }])
+    await press(button(host, "Increase Processors"))
+    expect(v.sizes).toEqual([{ cpus: 7 }])
+    expect(statusOf(host, "Processors")).toBe("Saved")
   })
 
-  it("shows a size set elsewhere, and keeps a press when the same size is read again", () => {
-    const field = (host: HTMLElement, label: string): string | undefined =>
-      host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
-        ?.value
-    const v = view(parsed())
-    const host = render(<Hardware view={v} />)
+  it("shows a size set elsewhere", () => {
+    const host = render(<Hardware view={view(parsed())} />)
     expect(field(host, "Processors")).toBe("6")
     expect(field(host, "Memory in GB")).toBe("8")
-    const more = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="More"]',
-    )
-    act(() => {
-      more?.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
-      )
-      more?.dispatchEvent(
-        new PointerEvent("pointerup", { bubbles: true, button: 0 }),
-      )
-      more?.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }))
-    })
-    expect(field(host, "Processors")).toBe("7")
-    act(() => root?.render(<Hardware view={view(parsed())} />))
-    expect(field(host, "Processors")).toBe("7")
     const elsewhere = parsed({
       hardware: { ...RUNNING.hardware, next: { cpus: 4, memoryMiB: 6144 } },
     })
@@ -261,17 +236,34 @@ describe("the Hardware part", () => {
     expect(field(host, "Memory in GB")).toBe("6")
   })
 
-  it("shows what a failed change said", () => {
-    const host = render(
-      <Hardware
-        view={view(parsed(), {
-          error: "processors must be a whole number from 2 to 16",
-        })}
-      />,
+  it("goes back to the stored size, under what a refused change said", async () => {
+    const v = view(parsed(), {
+      setSize: () =>
+        Promise.reject(
+          failure(
+            "Couldn't change the hardware.",
+            "processors must be a whole number from 2 to 16",
+          ),
+        ),
+    })
+    const host = render(<Hardware view={v} />)
+    await press(button(host, "Increase Processors"))
+    expect(field(host, "Processors")).toBe("6")
+    expect(problemOf(host, "Processors")).toContain(
+      "Couldn't change the hardware.",
     )
-    expect(host.querySelector(".action__error")?.textContent).toBe(
+    expect(problemOf(host, "Processors")).toContain(
       "processors must be a whole number from 2 to 16",
     )
+  })
+
+  it("says why it couldn't read the machine", () => {
+    const host = render(
+      <Hardware view={view(null, { error: "no such instance" })} />,
+    )
+    const note = host.querySelector(".problem-note")?.textContent ?? ""
+    expect(note).toContain("Couldn't read the hardware and network.")
+    expect(note).toContain("no such instance")
   })
 })
 

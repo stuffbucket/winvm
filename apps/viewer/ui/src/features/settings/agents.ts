@@ -1,85 +1,118 @@
+import { useCallback, useEffect, useRef, useState } from "react"
 import { z } from "zod"
 
-export const LEVELS = ["off", "observe", "interact", "full"] as const
-export type Level = (typeof LEVELS)[number]
+import {
+  agentsApply,
+  cliError,
+  errorMessage,
+  outputText,
+  winvm,
+} from "../../backend"
+import {
+  failure,
+  type Problem,
+  SaveFailure,
+} from "../../components/settings/save"
+import { t } from "../../i18n"
+
 export const IFACES = ["mcp", "cua"] as const
 export type Iface = (typeof IFACES)[number]
-export type Op = "read" | "write"
+export const OPS = ["read", "write"] as const
+export type Op = (typeof OPS)[number]
 
-const LevelSchema = z.enum(LEVELS)
 const FolderSchema = z.strictObject({
   path: z.string(),
-  ops: z.array(z.enum(["read", "write"])),
+  ops: z.array(z.enum(OPS)),
 })
 const LayerSchema = z.strictObject({
-  mcp: LevelSchema.optional(),
-  cua: LevelSchema.optional(),
+  mcp: z.string().optional(),
+  cua: z.string().optional(),
   folders: z.array(FolderSchema).default([]),
 })
 const PolicySchema = z.strictObject({
   winvm: LayerSchema.default({ folders: [] }),
   instances: z.record(z.string(), LayerSchema).default({}),
 })
+const WideningSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("level"),
+    iface: z.enum(IFACES),
+    scope: z.string().nullable(),
+    from: z.string(),
+    to: z.string(),
+  }),
+  z.object({
+    kind: z.literal("folder"),
+    scope: z.string().nullable(),
+    path: z.string(),
+    op: z.enum(OPS),
+  }),
+])
+const ViewSchema = z.object({
+  levels: z.array(z.string()).min(1),
+  agents: z.unknown(),
+  error: z.string().nullable(),
+  widens: z.array(WideningSchema),
+  vms: z.array(z.object({ name: z.string(), transfer: z.string() })),
+})
 
 export type Folder = z.infer<typeof FolderSchema>
 export type Layer = z.infer<typeof LayerSchema>
 export type AgentPolicy = z.infer<typeof PolicySchema>
+export type Widening = z.infer<typeof WideningSchema>
 export type Scope = string | null
 
-export const EMPTY: AgentPolicy = { winvm: { folders: [] }, instances: {} }
+export interface AgentsView {
+  readonly levels: readonly string[]
+  readonly policy: AgentPolicy
+  readonly written: unknown
+  readonly error: string | null
+  readonly widens: readonly Widening[]
+  readonly vms: readonly { readonly name: string; readonly transfer: string }[]
+}
 
-export const transferFolder = (instance: string): string =>
-  `~/winvm-transfer/${instance}`
+const EMPTY: AgentPolicy = { winvm: { folders: [] }, instances: {} }
 
-export function parseAgents(stdout: string): AgentPolicy | null {
+function parseView(stdout: string): AgentsView | null {
   try {
-    const raw: unknown = JSON.parse(stdout)
-    return raw === null ? EMPTY : (PolicySchema.safeParse(raw).data ?? null)
+    const v = ViewSchema.safeParse(JSON.parse(stdout)).data
+    if (v === undefined) return null
+    const policy =
+      v.agents === null ? EMPTY : PolicySchema.safeParse(v.agents).data
+    return policy === undefined
+      ? null
+      : {
+          levels: v.levels,
+          policy,
+          written: v.agents,
+          error: v.error,
+          widens: v.widens,
+          vms: v.vms,
+        }
   } catch {
     return null
   }
 }
 
-function layerJson(l: Layer): Record<string, unknown> {
-  return {
-    ...(l.mcp === undefined ? {} : { mcp: l.mcp }),
-    ...(l.cua === undefined ? {} : { cua: l.cua }),
-    ...(l.folders.length === 0 ? {} : { folders: l.folders }),
-  }
-}
-
-export function agentsJson(p: AgentPolicy): Record<string, unknown> | null {
-  const winvm = layerJson(p.winvm)
-  const instances = Object.fromEntries(
-    Object.entries(p.instances)
-      .map(([n, l]) => [n, layerJson(l)] as const)
-      .filter(([, l]) => Object.keys(l).length > 0),
-  )
-  const out = {
-    ...(Object.keys(winvm).length === 0 ? {} : { winvm }),
-    ...(Object.keys(instances).length === 0 ? {} : { instances }),
-  }
-  return Object.keys(out).length === 0 ? null : out
-}
-
-const rank = (l: Level): number => LEVELS.indexOf(l)
-
 const layerOf = (p: AgentPolicy, scope: Scope): Layer | undefined =>
   scope === null ? p.winvm : p.instances[scope]
-
-export function levelOf(p: AgentPolicy, iface: Iface, scope: Scope): Level {
-  return (
-    (scope === null ? undefined : p.instances[scope]?.[iface]) ??
-    p.winvm[iface] ??
-    "off"
-  )
-}
 
 export const ownLevel = (
   p: AgentPolicy,
   iface: Iface,
   scope: Scope,
-): Level | undefined => layerOf(p, scope)?.[iface]
+): string | undefined => layerOf(p, scope)?.[iface]
+
+export const levelOf = (
+  v: AgentsView,
+  p: AgentPolicy,
+  iface: Iface,
+  scope: Scope,
+): string =>
+  (scope === null ? undefined : p.instances[scope]?.[iface]) ??
+  p.winvm[iface] ??
+  v.levels[0] ??
+  ""
 
 function withLayer(
   p: AgentPolicy,
@@ -95,12 +128,11 @@ export const setLevel = (
   p: AgentPolicy,
   scope: Scope,
   iface: Iface,
-  level: Level | undefined,
+  level: string | undefined,
 ): AgentPolicy =>
   withLayer(p, scope, (l) => {
     const { [iface]: _, ...rest } = l
-    const keep = level === undefined || (scope === null && level === "off")
-    return keep ? rest : { ...rest, [iface]: level }
+    return level === undefined ? rest : { ...rest, [iface]: level }
   })
 
 export const addFolder = (
@@ -114,24 +146,16 @@ export const addFolder = (
       : { ...l, folders: [...l.folders, { path, ops: ["read"] }] },
   )
 
-export const setOp = (
+export const setOps = (
   p: AgentPolicy,
   scope: Scope,
   path: string,
-  op: Op,
-  on: boolean,
+  ops: readonly Op[],
 ): AgentPolicy =>
   withLayer(p, scope, (l) => ({
     ...l,
     folders: l.folders.map((f) =>
-      f.path !== path
-        ? f
-        : {
-            path,
-            ops: (["read", "write"] as const).filter((o) =>
-              o === op ? on : f.ops.includes(o),
-            ),
-          },
+      f.path === path ? { path, ops: OPS.filter((o) => ops.includes(o)) } : f,
     ),
   }))
 
@@ -145,53 +169,121 @@ export const removeFolder = (
     folders: l.folders.filter((f) => f.path !== path),
   }))
 
-export type Widening =
-  | {
-      readonly kind: "level"
-      readonly iface: Iface
-      readonly scope: Scope
-      readonly to: Level
-    }
-  | {
-      readonly kind: "folder"
-      readonly scope: Scope
-      readonly path: string
-      readonly op: Op
-    }
-
-const scopesOf = (a: AgentPolicy, b: AgentPolicy): Scope[] => [
-  null,
-  ...new Set([...Object.keys(a.instances), ...Object.keys(b.instances)]),
-]
-
-const grants = (p: AgentPolicy, scope: Scope): string[] =>
-  (layerOf(p, scope)?.folders ?? []).flatMap((f) =>
-    f.ops.map((op) => JSON.stringify([f.path, op])),
-  )
-
-export function widenings(
-  before: AgentPolicy,
-  after: AgentPolicy,
-): readonly Widening[] {
-  return scopesOf(before, after).flatMap((scope): Widening[] => {
-    const levels = IFACES.flatMap((iface): Widening[] =>
-      ownLevel(before, iface, scope) !== ownLevel(after, iface, scope) &&
-      rank(levelOf(after, iface, scope)) > rank(levelOf(before, iface, scope))
-        ? [{ kind: "level", iface, scope, to: levelOf(after, iface, scope) }]
-        : [],
-    )
-    const had = new Set(grants(before, scope))
-    const folders = grants(after, scope)
-      .filter((g) => !had.has(g))
-      .map((g): Widening => {
-        const [path, op] = JSON.parse(g) as [string, Op]
-        return { kind: "folder", scope, path, op }
-      })
-    return [...levels, ...folders]
-  })
-}
-
 export function folderRefusal(error: string, path: string): string {
   const why = error.replace(/^agents\.winvm\.folders\[\d+\]\.path /, "")
   return why.startsWith(`${path}: `) ? why.slice(path.length + 2) : why
+}
+
+const RefusalSchema = z.object({
+  kind: z.enum(["cancelled", "unconfirmed", "refused"]),
+  message: z.string(),
+})
+
+function refusalProblem(e: unknown): Problem {
+  if (e instanceof SaveFailure) return e.problem
+  const r = RefusalSchema.safeParse(e).data
+  if (r?.kind === "cancelled")
+    return { tone: "notice", message: t("agents.cancelled"), detail: null }
+  if (r?.kind === "unconfirmed")
+    return {
+      tone: "error",
+      message: t("agents.unconfirmed"),
+      detail: r.message,
+    }
+  return {
+    tone: "error",
+    message: t("agents.failed"),
+    detail: r?.message ?? (errorMessage(e) || null),
+  }
+}
+
+export interface Agents {
+  readonly view: AgentsView | null
+  readonly problem: Problem | null
+  readonly pending: AgentPolicy | null
+  readonly reload: () => void
+  readonly apply: (
+    next: AgentPolicy,
+    describe: (ws: readonly Widening[]) => string,
+    confirming: () => void,
+    refused?: (why: string) => string,
+  ) => Promise<void>
+  readonly reset: () => Promise<void>
+}
+
+export function useAgents(): Agents {
+  const [view, setView] = useState<AgentsView | null>(null)
+  const [problem, setProblem] = useState<Problem | null>(null)
+  const [pending, setPending] = useState<AgentPolicy | null>(null)
+  const [reads, setReads] = useState(0)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads is the count reload raises to read agent access again
+  useEffect(() => {
+    let gone = false
+    setProblem(null)
+    const failed = (detail: string): void => {
+      if (!gone)
+        setProblem({
+          tone: "error",
+          message: t("agents.readFailed"),
+          detail: detail || null,
+        })
+    }
+    winvm("agents", "--policy").then(
+      (out) => {
+        if (gone) return
+        const got = out.code === 0 ? parseView(out.stdout) : null
+        if (got === null) failed(cliError(out))
+        else setView(got)
+      },
+      (e: unknown) => {
+        failed(errorMessage(e))
+      },
+    )
+    return () => {
+      gone = true
+    }
+  }, [reads])
+  const reload = useCallback(() => {
+    setReads((n) => n + 1)
+  }, [])
+  const apply = useCallback(
+    async (
+      next: AgentPolicy,
+      describe: (ws: readonly Widening[]) => string,
+      confirming: () => void,
+      refused: (why: string) => string = () => t("agents.failed"),
+    ): Promise<void> => {
+      setPending(next)
+      try {
+        const out = await winvm("agents", `--check=${JSON.stringify(next)}`)
+        if (out.code !== 0) throw failure(refused(cliError(out)), cliError(out))
+        const checked = parseView(out.stdout)
+        if (checked === null) throw failure(t("agents.failed"), outputText(out))
+        const reason =
+          checked.widens.length === 0 ? null : describe(checked.widens)
+        if (reason !== null) confirming()
+        try {
+          await agentsApply(checked.written, reason)
+        } catch (e: unknown) {
+          throw new SaveFailure(refusalProblem(e))
+        }
+        if (alive.current) setView({ ...checked, error: null, widens: [] })
+      } finally {
+        if (alive.current) setPending(null)
+      }
+    },
+    [],
+  )
+  const reset = useCallback(async (): Promise<void> => {
+    await agentsApply(null, null)
+    if (alive.current) setReads((n) => n + 1)
+  }, [])
+  return { view, problem, pending, reload, apply, reset }
 }
