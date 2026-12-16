@@ -570,9 +570,7 @@ interface WideningCase {
 }
 
 const fixture = (name: string): unknown =>
-  JSON.parse(
-    readFileSync(resolve(import.meta.dir, "fixtures", name), "utf8"),
-  )
+  JSON.parse(readFileSync(resolve(import.meta.dir, "fixtures", name), "utf8"))
 
 describe("the widening fixtures the app's Touch ID check shares", () => {
   const policy = (raw: unknown): Policy => {
@@ -587,5 +585,5 @@ describe("the widening fixtures the app's Touch ID check shares", () => {
 })
 
 it("keeps the settings defaults the app's notifications share", () => {
-  expect(SETTING_DEFAULTS).toEqual(fixture("settings-defaults.json"))
+  expect(fixture("settings-defaults.json")).toEqual(SETTING_DEFAULTS)
 })
