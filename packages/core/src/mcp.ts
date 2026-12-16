@@ -331,9 +331,11 @@ export const TOOLS: readonly ToolDef[] = [
     name: "run",
     title: "Run a command in Windows",
     description:
-      "Run a command in Windows and return its exit code and output. It runs as the logged-on user, without a window; " +
+      "Run a command in Windows and return its exit code and output. It runs as the logged-on user; " +
       "use it for files, settings, installs and scripts rather than clicking through the UI. " +
       "shell: powershell (Windows PowerShell, the default), pwsh (PowerShell 7) or cmd. " +
+      "In powershell and pwsh, a GUI program (notepad, an app's .exe) opens on the desktop and the call returns without waiting for it to close; " +
+      'to wait, use Start-Process -Wait. cmd waits for it to close unless you start it with start "" notepad. ' +
       "A command still running at timeout_seconds (default 120, max 3600) is killed with its child processes.",
     inputSchema: obj(
       {
@@ -509,33 +511,57 @@ const POWERSHELL =
 const PWSH = "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
 const CMD = "C:\\Windows\\System32\\cmd.exe"
 
-export function psScript(command: string): string {
-  return [
-    "$ProgressPreference = 'SilentlyContinue'",
-    "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
-    "$global:LASTEXITCODE = 0",
-    "$__failed = $false",
-    "try {",
-    "  & {",
-    command,
-    "  } 2>&1 | ForEach-Object {",
-    "    if ($_ -is [System.Management.Automation.ErrorRecord]) { [Console]::Error.WriteLine($_.ToString()); if ($_.FullyQualifiedErrorId -notlike 'NativeCommandError*') { $__failed = $true } } else { $_ }",
-    "  } | Out-String -Stream -Width 200",
-    "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }",
-    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
-    "if ($__failed) { exit 1 }",
-    "exit 0",
-  ].join("\n")
-}
+export const PS_BOOTSTRAP = [
+  "$ProgressPreference = 'SilentlyContinue'",
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "$__starting = $false",
+  "function Start-Process { $global:__starting = $true; try { Microsoft.PowerShell.Management\\Start-Process @args } finally { $global:__starting = $false } }",
+  "$ExecutionContext.InvokeCommand.PostCommandLookupAction = {",
+  "  param($name, $lookup)",
+  "  $exe = $lookup.Command",
+  "  if ($global:__starting -or $exe -isnot [System.Management.Automation.ApplicationInfo] -or $exe.Extension -ne '.exe') { return }",
+  "  try {",
+  "    $head = New-Object byte[] 1024",
+  "    $file = [IO.File]::OpenRead($exe.Path)",
+  "    try { $null = $file.Read($head, 0, 1024) } finally { $file.Dispose() }",
+  "    $pe = [BitConverter]::ToInt32($head, 60)",
+  "    if ([BitConverter]::ToUInt16($head, 0) -ne 0x5A4D -or $pe -lt 0 -or $pe -gt 900 -or [BitConverter]::ToUInt16($head, $pe + 92) -ne 2) { return }",
+  "  } catch { return }",
+  "  $path = $exe.Path",
+  "  $lookup.CommandScriptBlock = {",
+  "    $line = @($args | ForEach-Object { $a = \"$_\"; if ($a -eq '' -or $a -match '[\\s\"]') { '\"' + ($a -replace '(\\\\*)\"', '$1$1\\\"' -replace '(\\\\+)$', '$1$1') + '\"' } else { $a } }) -join ' '",
+  "    $p = if ($line -eq '') { Start-Process $path -PassThru } else { Start-Process $path $line -PassThru }",
+  '    "Started $(Split-Path $path -Leaf) (process $($p.Id)); it keeps running. To wait for it to close, use Start-Process -Wait."',
+  "  }.GetNewClosure()",
+  "}",
+  "$__script = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((@($input) -join '') + [Console]::In.ReadToEnd()))",
+  "try { $__run = [scriptblock]::Create($__script) } catch { [Console]::Error.WriteLine($_.Exception.GetBaseException().Message); exit 1 }",
+  "$global:LASTEXITCODE = 0",
+  "$__failed = $false",
+  "try {",
+  "  & $__run 2>&1 | ForEach-Object {",
+  "    if ($_ -is [System.Management.Automation.ErrorRecord]) { [Console]::Error.WriteLine($_.ToString()); if ($_.FullyQualifiedErrorId -notlike 'NativeCommandError*') { $__failed = $true } } else { $_ }",
+  "  } | Out-String -Stream -Width 200",
+  "} catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }",
+  "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
+  "if ($__failed) { exit 1 }",
+  "exit 0",
+].join("\n")
+
+const ENCODED_BOOTSTRAP = Buffer.from(PS_BOOTSTRAP, "utf16le").toString(
+  "base64",
+)
 
 export function shellArgv(
   shell: string,
   command: string,
   pwsh = PWSH,
-): { argv: string[]; verbatim: boolean } {
+): { argv: string[]; verbatim: boolean; stdin?: string } {
   if (shell === "cmd")
-    return { argv: [CMD, "/d", "/s", "/c", `"${command}"`], verbatim: true }
-  const encoded = Buffer.from(psScript(command), "utf16le").toString("base64")
+    return {
+      argv: [CMD, "/d", "/s", "/c", `"chcp 65001 >nul 2>&1 & ${command}"`],
+      verbatim: true,
+    }
   return {
     argv: [
       shell === "pwsh" ? pwsh : POWERSHELL,
@@ -545,9 +571,10 @@ export function shellArgv(
       "-ExecutionPolicy",
       "Bypass",
       "-EncodedCommand",
-      encoded,
+      ENCODED_BOOTSTRAP,
     ],
     verbatim: false,
+    stdin: Buffer.from(command, "utf8").toString("base64"),
   }
 }
 
@@ -843,16 +870,28 @@ export class Tools {
     const seconds = need(input, "timeout_seconds", "number", false) ?? 120
     if (seconds <= 0 || seconds > 3600)
       throw new ToolInputError("timeout_seconds must be from 1 to 3600")
-    const cwd = need(input, "cwd", "string", false)
+    const dir = need(input, "cwd", "string", false)
+    const cwd = dir === "" ? undefined : dir
     const c = await g.agent()
     const opts = {
       timeoutMs: seconds * 1000,
-      ...(cwd === undefined || cwd === "" ? {} : { cwd }),
+      ...(cwd === undefined ? {} : { cwd }),
       ...(context === undefined ? {} : { signal: context.signal }),
     }
     const missing = (e: unknown): boolean =>
       e instanceof agent.AgentError &&
       /ENOENT|not found|cannot find|no such file/i.test(e.message)
+    const checkCwd = async (): Promise<void> => {
+      if (cwd === undefined) return
+      const code = await c.list(cwd, { limit: 1 }).then(
+        () => null,
+        (e: unknown) => (e instanceof agent.AgentError ? e.code : null),
+      )
+      if (code === "notfound")
+        throw new ToolInputError(`cwd ${cwd} doesn't exist in Windows`)
+      if (code === "notdir")
+        throw new ToolInputError(`cwd ${cwd} isn't a folder in Windows`)
+    }
     let reporting = Promise.resolve()
     let elapsed = 0
     const report = (): void => {
@@ -880,29 +919,42 @@ export class Tools {
     let r: agent.ExecResponse | null = null
     try {
       for (const exe of shell === "pwsh" ? [PWSH, "pwsh.exe"] : [""]) {
-        const { argv, verbatim } = shellArgv(shell, command, exe)
+        const { argv, verbatim, stdin } = shellArgv(shell, command, exe)
         try {
           r = await c.exec(argv, {
             ...opts,
             ...(verbatim ? { verbatim } : {}),
+            ...(stdin === undefined ? {} : { stdin }),
           })
           break
         } catch (error) {
-          if (shell !== "pwsh" || !missing(error)) throw error
+          if (!(error instanceof agent.AgentError)) throw error
+          if (shell === "pwsh" && missing(error)) continue
+          await checkCwd()
+          throw error
         }
       }
     } finally {
       clearInterval(progressTimer)
       await reporting
     }
-    if (r === null)
+    if (r === null) {
+      await checkCwd()
       throw new ToolInputError(
         "PowerShell 7 (pwsh) isn't installed in this Windows; use shell powershell instead",
       )
+    }
     const head = r.timedOut
       ? `Timed out after ${n(seconds)} s; the command was killed with its child processes.`
       : `Exit code ${String(r.code)}.`
     const parts = [head]
+    const cut = (["stdout", "stderr"] as const).filter(
+      (s) => (r.omittedBytes?.[s] ?? 0) > 0,
+    )
+    if (cut.length > 0)
+      parts.push(
+        `The command wrote too much to keep: ${cut.map((s) => `${n(r.omittedBytes?.[s] ?? 0)} bytes were left out of the middle of ${s}`).join("; ")}. Redirect output to a file in Windows to keep all of it.`,
+      )
     const tidy = (s: string): string =>
       clip(s.replace(/\r\n/g, "\n").replace(/^\n+/, "").trimEnd())
     if (r.stdout !== "") parts.push(`stdout:\n${tidy(r.stdout)}`)

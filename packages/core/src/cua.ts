@@ -27,12 +27,27 @@ export const scaled = (native: Size, scale: number): Size =>
         height: Math.max(1, Math.round(native.height * scale)),
       }
 
+export class ActionError extends Error {}
+
 export function toNative(
   x: number,
   y: number,
   scale: number,
   native: Size,
 ): { x: number; y: number } {
+  const size = scaled(native, scale)
+  const off = (v: number, n: number): boolean =>
+    Math.round(v) < 0 || Math.round(v) > n
+  if (off(x, size.width) || off(y, size.height)) {
+    const { width: w, height: h } = size
+    const basis =
+      scale < 1
+        ? `Screenshots show the ${String(native.width)}x${String(native.height)} screen at ${(scale * 100).toFixed(0)}%, so don't use the screen's own pixels or a zoomed image's.`
+        : "Don't use a zoomed image's pixels."
+    throw new ActionError(
+      `${String(x)},${String(y)} is off the ${String(w)}x${String(h)} screenshot: x must be 0 to ${String(w - 1)} and y 0 to ${String(h - 1)}, in the latest screenshot's pixels. ${basis} Nothing was sent.`,
+    )
+  }
   const clamp = (v: number, n: number): number =>
     Math.min(Math.max(Math.round(v), 0), n - 1)
   return {
@@ -375,8 +390,6 @@ export interface Result {
   readonly ms: Readonly<Record<string, number>>
 }
 
-export class ActionError extends Error {}
-
 export const ACTIONS = [
   "screenshot",
   "zoom",
@@ -488,16 +501,35 @@ export class Computer {
   }
 
   async display(): Promise<{ native: Size; scale: number; size: Size }> {
-    const native =
-      this.nativeSize ??
-      (await withQmp(
-        this.p.qmp,
-        async (q) => await input.screenSize(q),
-        10_000,
-      ))
-    this.nativeSize = native
+    return this.basis(this.nativeSize ?? (await this.measure()))
+  }
+
+  async rebase(seen?: Size): Promise<{
+    native: Size
+    scale: number
+    size: Size
+    changed: boolean
+  }> {
+    const before = this.nativeSize
+    const d = this.basis(seen ?? (await this.measure()))
+    const changed =
+      before !== null &&
+      (before.width !== d.native.width || before.height !== d.native.height)
+    return { ...d, changed }
+  }
+
+  private async measure(): Promise<Size> {
+    return await withQmp(
+      this.p.qmp,
+      async (q) => await input.screenSize(q),
+      10_000,
+    )
+  }
+
+  private basis(native: Size): { native: Size; scale: number; size: Size } {
+    this.nativeSize = { width: native.width, height: native.height }
     const scale = fitScale(native, this.box)
-    return { native, scale, size: scaled(native, scale) }
+    return { native: this.nativeSize, scale, size: scaled(native, scale) }
   }
 
   async run(nameOrBody: string | Params, maybeInput?: Params): Promise<Result> {
@@ -728,12 +760,19 @@ export class Computer {
     }
   }
 
+  private async nativePoint(at: {
+    x: number
+    y: number
+  }): Promise<{ x: number; y: number }> {
+    const { native, scale } = await this.display()
+    return toNative(at.x, at.y, scale, native)
+  }
+
   private async moveWith(
     q: QmpSend,
-    at: { x: number; y: number },
+    n: { x: number; y: number },
   ): Promise<void> {
-    const { native, scale } = await this.display()
-    const n = toNative(at.x, at.y, scale, native)
+    const { native } = await this.display()
     await input.send(q, [
       input.absEv("x", input.scaleAxis(n.x, native.width)),
       input.absEv("y", input.scaleAxis(n.y, native.height)),
@@ -742,11 +781,11 @@ export class Computer {
   }
 
   private async move(at: { x: number; y: number }): Promise<void> {
-    await this.display()
+    const n = await this.nativePoint(at)
     await withQmp(
       this.p.qmp,
       async (q) => {
-        await this.moveWith(q, at)
+        await this.moveWith(q, n)
       },
       10_000,
     )
@@ -773,12 +812,12 @@ export class Computer {
     clicks: number,
     mods: readonly string[],
   ): Promise<void> {
-    await this.display()
+    const n = at === null ? null : await this.nativePoint(at)
     await input.withInput(
       this.p.qmp,
       async (q) => {
-        if (at !== null) {
-          await this.moveWith(q, at)
+        if (n !== null) {
+          await this.moveWith(q, n)
           await sleep(input.GAP_MS * 2)
         }
         await this.withModifiers(q, mods, async () => {
@@ -799,11 +838,12 @@ export class Computer {
     to: { x: number; y: number },
     mods: readonly string[],
   ): Promise<void> {
-    await this.display()
+    const a = await this.nativePoint(from)
+    const b = await this.nativePoint(to)
     await input.withInput(
       this.p.qmp,
       async (q) => {
-        await this.moveWith(q, from)
+        await this.moveWith(q, a)
         await sleep(input.GAP_MS * 2)
         await this.withModifiers(q, mods, async () => {
           await input.send(q, [input.btnEv("left", true)])
@@ -811,8 +851,8 @@ export class Computer {
           const steps = 8
           for (let i = 1; i <= steps; i += 1) {
             await this.moveWith(q, {
-              x: from.x + ((to.x - from.x) * i) / steps,
-              y: from.y + ((to.y - from.y) * i) / steps,
+              x: Math.round(a.x + ((b.x - a.x) * i) / steps),
+              y: Math.round(a.y + ((b.y - a.y) * i) / steps),
             })
             await sleep(15)
           }
@@ -830,7 +870,7 @@ export class Computer {
     amount: number,
     mods: readonly string[],
   ): Promise<void> {
-    await this.display()
+    const n = at === null ? null : await this.nativePoint(at)
     const horizontal = dir === "left" || dir === "right"
     const wheel = dir === "up" || dir === "left" ? "wheel-up" : "wheel-down"
     const all =
@@ -838,8 +878,8 @@ export class Computer {
     await input.withInput(
       this.p.qmp,
       async (q) => {
-        if (at !== null) {
-          await this.moveWith(q, at)
+        if (n !== null) {
+          await this.moveWith(q, n)
           await sleep(input.GAP_MS)
         }
         await this.withModifiers(q, all, async () => {

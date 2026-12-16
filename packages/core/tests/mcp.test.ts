@@ -33,6 +33,7 @@ import {
   createServer,
   macPath,
   normalizeKeys,
+  PS_BOOTSTRAP,
   shellArgv,
   TOOLS,
   Tools,
@@ -115,12 +116,18 @@ class FakeGuestAgent implements AgentLike {
     timedOut: false,
   }
   wait: Promise<void> = Promise.resolve()
+  spawnFails: (argv: readonly string[], cwd: unknown) => boolean = () => false
   async exec(
     argv: readonly string[],
     o: Readonly<Record<string, unknown>> = {},
   ): Promise<ExecResponse> {
     this.execs.push({ argv, o })
     await this.wait
+    if (this.spawnFails(argv, o.cwd))
+      throw new AgentError(
+        `agent POST /exec: 500 ENOENT: no such file or directory, uv_spawn '${argv[0] ?? ""}'`,
+        500,
+      )
     return this.reply
   }
   async pwsh(): Promise<{
@@ -142,6 +149,12 @@ class FakeGuestAgent implements AgentLike {
         "agent GET /fs/list: 400 not a folder",
         400,
         "notdir",
+      )
+    if (path.startsWith("C:\\nope"))
+      throw new AgentError(
+        `agent GET /fs/list: 404 no such folder: ${path}`,
+        404,
+        "notfound",
       )
     return await Promise.resolve({
       path: path === "" ? "C:\\Users\\Administrator\\Desktop" : path,
@@ -468,9 +481,13 @@ describe("the tools", () => {
     const script = Buffer.from(first?.argv.at(-1) ?? "", "base64").toString(
       "utf16le",
     )
-    expect(script).toContain("\nGet-Date\n")
+    expect(script).toBe(PS_BOOTSTRAP)
     expect(script).toContain("2>&1")
-    expect(first?.o).toEqual({ timeoutMs: 30_000, cwd: "C:\\work" })
+    expect(first?.o).toEqual({
+      timeoutMs: 30_000,
+      cwd: "C:\\work",
+      stdin: Buffer.from("Get-Date").toString("base64"),
+    })
 
     await tools.call("run", { command: 'echo "a b" & ver', shell: "cmd" })
     expect(f.agent.execs[1]?.argv).toEqual([
@@ -478,7 +495,7 @@ describe("the tools", () => {
       "/d",
       "/s",
       "/c",
-      '"echo "a b" & ver"',
+      '"chcp 65001 >nul 2>&1 & echo "a b" & ver"',
     ])
     expect(f.agent.execs[1]?.o).toEqual({ timeoutMs: 120_000, verbatim: true })
 
@@ -494,6 +511,18 @@ describe("the tools", () => {
     expect(text(failedRun)).toBe("Exit code 1.\n\nstderr:\nboom")
     expect(f.agent.execs[2]?.argv[0]).toBe(
       "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+    )
+
+    f.agent.reply = {
+      code: 0,
+      stdout: "start\n… [5000000 bytes left out] …\nend",
+      stderr: "",
+      ms: 1,
+      timedOut: false,
+      omittedBytes: { stdout: 5_000_000, stderr: 0 },
+    }
+    expect(text(await tools.call("run", { command: "x" }))).toBe(
+      "Exit code 0.\n\nThe command wrote too much to keep: 5000000 bytes were left out of the middle of stdout. Redirect output to a file in Windows to keep all of it.\n\nstdout:\nstart\n… [5000000 bytes left out] …\nend",
     )
 
     f.agent.reply = {
@@ -514,6 +543,46 @@ describe("the tools", () => {
     expect(
       text(await tools.call("run", { command: "x", shell: "bash" })),
     ).toContain("shell must be")
+  })
+
+  it("tells a missing cwd apart from a missing pwsh", async () => {
+    const f = fakeDeps()
+    const tools = new Tools(f.deps, "demo")
+    f.agent.spawnFails = (_argv, cwd) => cwd === "C:\\nope"
+    for (const shell of ["powershell", "pwsh", "cmd"]) {
+      const r = await tools.call("run", {
+        command: "x",
+        shell,
+        cwd: "C:\\nope",
+      })
+      expect(r.isError).toBe(true)
+      expect(text(r)).toBe("cwd C:\\nope doesn't exist in Windows")
+    }
+    f.agent.spawnFails = (_argv, cwd) => cwd === "C:\\notes.txt"
+    expect(
+      text(await tools.call("run", { command: "x", cwd: "C:\\notes.txt" })),
+    ).toBe("cwd C:\\notes.txt isn't a folder in Windows")
+
+    f.agent.spawnFails = (argv) => argv[0]?.includes("pwsh") === true
+    expect(
+      text(
+        await tools.call("run", {
+          command: "x",
+          shell: "pwsh",
+          cwd: "C:\\work",
+        }),
+      ),
+    ).toContain("PowerShell 7 (pwsh) isn't installed")
+    f.agent.spawnFails = (argv) => argv[0]?.endsWith("cmd.exe") === true
+    expect(
+      text(
+        await tools.call("run", {
+          command: "x",
+          shell: "cmd",
+          cwd: "C:\\work",
+        }),
+      ),
+    ).toContain("uv_spawn")
   })
 
   it("lists folders, copies both ways, and reports status", async () => {
@@ -619,15 +688,104 @@ describe("helpers", () => {
     expect(() => macPath("x")).toThrow("absolute")
   })
 
-  it("encodes PowerShell scripts so quoting can't break them", () => {
-    const { argv, verbatim } = shellArgv(
-      "powershell",
-      `Write-Output "it's" ; $env:PATH`,
+  it("sends a PowerShell script on stdin, so its length and characters survive", () => {
+    const decode = (s: string | undefined): string =>
+      Buffer.from(s ?? "", "base64").toString("utf8")
+    const long = Array.from(
+      { length: 600 },
+      (_, i) => `Write-Output "line ${String(i)}: héllo 日本 $env:PATH 'q'"`,
+    ).join("\n")
+    expect(long.length).toBeGreaterThan(20_000)
+    for (const shell of ["powershell", "pwsh"]) {
+      const { argv, verbatim, stdin } = shellArgv(shell, long)
+      expect(verbatim).toBe(false)
+      expect(decode(stdin)).toBe(long)
+      expect(argv.join(" ").length).toBeLessThan(8_000)
+      expect(argv).toEqual(shellArgv(shell, "Get-Date").argv)
+    }
+    expect(shellArgv("powershell", "").stdin).toBe("")
+  })
+
+  it("starts GUI programs instead of waiting on their piped output", () => {
+    expect(PS_BOOTSTRAP).toContain("PostCommandLookupAction")
+    expect(PS_BOOTSTRAP).toContain(
+      "[BitConverter]::ToUInt16($head, $pe + 92) -ne 2",
     )
-    expect(verbatim).toBe(false)
-    expect(
-      Buffer.from(argv.at(-1) ?? "", "base64").toString("utf16le"),
-    ).toContain(`Write-Output "it's" ; $env:PATH`)
+    expect(PS_BOOTSTRAP).toContain("Start-Process $path $line -PassThru")
+    expect(PS_BOOTSTRAP.indexOf("PostCommandLookupAction")).toBeLessThan(
+      PS_BOOTSTRAP.indexOf("& $__run"),
+    )
+  })
+
+  const pwsh = ((found) =>
+    found !== null && Bun.spawnSync([found, "-v"]).exitCode === 0
+      ? found
+      : null)(Bun.which("pwsh"))
+  it.skipIf(pwsh === null)(
+    "starts a GUI program under PowerShell 7 without breaking Start-Process",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "winvm-gui-"))
+      try {
+        const gui = join(dir, "fakegui")
+        writeFileSync(
+          gui,
+          `#!/bin/sh\nf="$0.$1"; shift; printf '[%s]' "$@" > "$f.tmp"; mv "$f.tmp" "$f"\n`,
+          { mode: 0o755 },
+        )
+        const fake = PS_BOOTSTRAP.replace(
+          "$exe.Extension -ne '.exe') { return }",
+          "$exe.Name -ne 'fakegui') { return }",
+        ).replace(/ {2}try \{\n {4}\$head[\s\S]*?\} catch \{ return \}\n/, "")
+        expect(fake).not.toContain("$head")
+        expect(fake).toContain("'fakegui'")
+        const command = [
+          `& '${gui}' byname 'a b' 'q"x' 'tail\\' ''`,
+          `Start-Process '${gui}' -ArgumentList explicit, x -Wait`,
+          `(Start-Process '${gui}' -ArgumentList passthru -PassThru).GetType().Name`,
+          '"after"',
+        ].join("\n")
+        const { argv, stdin } = shellArgv("pwsh", command, pwsh ?? "")
+        const p = Bun.spawn(
+          [
+            ...argv.slice(0, -1),
+            Buffer.from(fake, "utf16le").toString("base64"),
+          ],
+          { stdin: Buffer.from(stdin ?? ""), stdout: "pipe", stderr: "pipe" },
+        )
+        const [code, out, err] = await Promise.all([
+          p.exited,
+          new Response(p.stdout).text(),
+          new Response(p.stderr).text(),
+        ])
+        expect(err).toBe("")
+        expect(code).toBe(0)
+        expect(out).toMatch(
+          /^Started fakegui \(process \d+\); it keeps running\. .*\nProcess\nafter\n$/,
+        )
+        const args = async (tag: string): Promise<string> => {
+          for (
+            let i = 0;
+            i < 50 && !(await Bun.file(`${gui}.${tag}`).exists());
+            i++
+          )
+            await Bun.sleep(100)
+          return readFileSync(`${gui}.${tag}`, "utf8")
+        }
+        expect(await args("byname")).toBe('[a b][q"x][tail\\][]')
+        expect(await args("explicit")).toBe("[x]")
+        expect(await args("passthru")).toBe("[]")
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+
+  it("switches cmd to UTF-8 before the command", () => {
+    const { argv, verbatim, stdin } = shellArgv("cmd", "echo héllo 日本")
+    expect(verbatim).toBe(true)
+    expect(stdin).toBeUndefined()
+    expect(argv.at(-1)).toBe('"chcp 65001 >nul 2>&1 & echo héllo 日本"')
   })
 })
 
@@ -665,20 +823,25 @@ describe("the screen tools through the real executor", () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  const toolsFor = (screen: Computer): Tools =>
+    new Tools(
+      {
+        check: () => null,
+        guest: (name) => ({
+          name,
+          screen,
+          extras: { run: async () => await Promise.resolve(ok()) },
+          agent: async () => await Promise.reject(new Error("no agent")),
+          agentIfUp: async () => await Promise.resolve(null),
+        }),
+        active: async (_name, work) => await work,
+      },
+      "t",
+    )
+
   it("scales a 1920x1080 screen to 1280x720 and clicks in its coordinates", async () => {
     const screen = new Computer({ qmp: join(dir, "qmp.sock") } as Paths)
-    const deps: Deps = {
-      check: () => null,
-      guest: (name) => ({
-        name,
-        screen,
-        extras: { run: async () => await Promise.resolve(ok()) },
-        agent: async () => await Promise.reject(new Error("no agent")),
-        agentIfUp: async () => await Promise.resolve(null),
-      }),
-      active: async (_name, work) => await work,
-    }
-    const tools = new Tools(deps, "t")
+    const tools = toolsFor(screen)
     try {
       const shot = await tools.call("screenshot", {})
       const img = shot.content[0]
@@ -703,6 +866,75 @@ describe("the screen tools through the real executor", () => {
       const st = text(await tools.call("status", {}))
       expect(st).toContain("Screen 1920x1080; screenshots 1280x720")
       expect(st).toContain("Windows version unknown")
+    } finally {
+      screen.close()
+    }
+  })
+
+  it("refuses a point off the screenshot before sending any input", async () => {
+    const screen = new Computer({ qmp: join(dir, "qmp.sock") } as Paths)
+    const tools = toolsFor(screen)
+    try {
+      await tools.call("screenshot", {})
+      const calls: [string, Record<string, unknown>][] = [
+        ["click", { x: 1920, y: 50 }],
+        ["double_click", { x: 10, y: 1080 }],
+        ["right_click", { x: -3, y: 10 }],
+        ["move", { x: 1281, y: 10 }],
+        ["drag", { x: 10, y: 10, to_x: 10, to_y: 900 }],
+        ["drag", { x: 2000, y: 10, to_x: 10, to_y: 10 }],
+        ["scroll", { direction: "down", x: 10, y: 721 }],
+      ]
+      for (const [name, input] of calls) {
+        const r = await tools.call(name, input)
+        expect(r.isError).toBe(true)
+        expect(text(r)).toContain("off the 1280x720 screenshot")
+        expect(text(r)).toContain("x must be 0 to 1279 and y 0 to 719")
+        expect(text(r)).toContain("the 1920x1080 screen at 67%")
+      }
+      expect(sent).toEqual([])
+
+      const drag = await screen.run({
+        action: "left_click_drag",
+        start_coordinate: [10, 10],
+        coordinate: [10, 5000],
+      })
+      expect(drag.isError).toBe(true)
+      const zoom = await screen.run("zoom", { region: [0, 0, 1920, 1080] })
+      expect(zoom.isError).toBe(true)
+      expect(sent).toEqual([])
+    } finally {
+      screen.close()
+    }
+  })
+
+  it("takes the screenshot's last row and column, and one past them, as the edge", async () => {
+    const screen = new Computer({ qmp: join(dir, "qmp.sock") } as Paths)
+    const tools = toolsFor(screen)
+    const last = (): { x: number | undefined; y: number | undefined } => {
+      const evs = sent.flat() as { data: { axis?: string; value?: number } }[]
+      return {
+        x: evs.findLast((e) => e.data.axis === "x")?.data.value,
+        y: evs.findLast((e) => e.data.axis === "y")?.data.value,
+      }
+    }
+    try {
+      await tools.call("screenshot", {})
+      for (const [x, y] of [
+        [1279, 719],
+        [1280, 720],
+        [1279.6, 719.6],
+      ] as const) {
+        const r = await tools.call("click", { x, y })
+        expect(r.isError).toBeUndefined()
+        expect(last()).toEqual({ x: 32767, y: 32767 })
+      }
+      expect((await tools.call("move", { x: -0.4, y: 0 })).isError).toBe(
+        undefined,
+      )
+      expect(last()).toEqual({ x: 0, y: 0 })
+      const zoom = await screen.run("zoom", { region: [640, 360, 1280, 720] })
+      expect(zoom.isError).toBe(false)
     } finally {
       screen.close()
     }

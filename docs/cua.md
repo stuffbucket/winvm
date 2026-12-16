@@ -333,7 +333,14 @@ and 750 output tokens. Most model calls took about 2 seconds.
   dispatch.
 - `run` wraps PowerShell commands so errors come back as text: with
   `-EncodedCommand` and redirected output, Windows PowerShell writes them as
-  CLIXML.
+  CLIXML. The command itself goes on stdin (base64 of its UTF-8), so its
+  length isn't bounded by the 32,767-character command line. PowerShell waits
+  for any program whose output it pipes, so the wrapper starts GUI `.exe`s
+  (PE subsystem 2) found by name or path with `Start-Process` instead. The
+  wrapper's `Start-Process` function turns that off while the cmdlet resolves
+  its program, which would otherwise find the replacement again. `cmd` waits
+  for GUI programs unless they're started with `start ""`. `cmd` commands run
+  after `chcp 65001`, so their output arrives as UTF-8.
 
 - `cua.ts` executes actions. It turns them into QMP screendumps and
   `input-send-event` calls on the USB tablet and keyboard, as `input.ts`
