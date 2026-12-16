@@ -1,8 +1,9 @@
-use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::Path;
+
+use crate::settings;
 
 const SECTION: &str = "agents";
 const MAX_REASON: usize = 300;
@@ -52,6 +53,35 @@ struct Policy {
 enum Iface {
     Mcp,
     Cua,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Why {
+    Cancelled,
+    Unconfirmed,
+    Refused,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    kind: Why,
+    message: String,
+}
+
+impl Refusal {
+    fn new(kind: Why, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        Self::new(Why::Refused, message)
+    }
 }
 
 impl Layer {
@@ -110,50 +140,15 @@ fn widens(before: &Policy, after: &Policy) -> bool {
     higher || !after.grants().is_subset(&before.grants())
 }
 
-pub(crate) fn config_dir(var: impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
-    if let Some(xdg) = var("XDG_CONFIG_HOME").filter(|v| Path::new(v).is_absolute()) {
-        return Ok(PathBuf::from(xdg).join("winvm"));
-    }
-    let home = var("HOME")
-        .filter(|v| !v.is_empty())
-        .ok_or("HOME isn't set")?;
-    Ok(PathBuf::from(home).join(".config").join("winvm"))
-}
-
-pub(crate) fn read_all(file: &Path) -> Result<Map<String, Value>, String> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
-        Err(e) => return Err(format!("can't read {}: {e}", file.display())),
-    };
-    match serde_json::from_str(&text) {
-        Ok(Value::Object(all)) => Ok(all),
-        _ => Err(format!(
-            "{} isn't a JSON object, so winvm won't write over it",
-            file.display()
-        )),
-    }
-}
-
-fn write_all(file: &Path, all: &Map<String, Value>) -> Result<(), String> {
-    let dir = file.parent().ok_or("the settings file has no folder")?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
-    let mut text = serde_json::to_string_pretty(all).map_err(|e| e.to_string())?;
-    text.push('\n');
-    let tmp = PathBuf::from(format!("{}.{}.tmp", file.display(), std::process::id()));
-    std::fs::write(&tmp, text).map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, file).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("can't replace {}: {e}", file.display())
-    })
-}
-
-fn check_reason(reason: &str) -> Result<(), String> {
+fn check_reason(reason: &str) -> Result<(), Refusal> {
     if reason.trim().is_empty()
         || reason.chars().count() > MAX_REASON
         || reason.chars().any(char::is_control)
     {
-        return Err("the change to confirm isn't described".into());
+        return Err(Refusal::new(
+            Why::Refused,
+            "the change to confirm isn't described",
+        ));
     }
     Ok(())
 }
@@ -162,11 +157,10 @@ fn apply(
     file: &Path,
     next: &Value,
     change: Option<&str>,
-    confirm: impl FnOnce(&str) -> Result<(), String>,
-) -> Result<(), String> {
+    confirm: impl FnOnce(&str) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
     let after = Policy::parse(next)?;
-    let stored = read_all(file)?;
-    let before = stored
+    let before = settings::read_all(file)?
         .get(SECTION)
         .and_then(|v| Policy::parse(v).ok())
         .unwrap_or_default();
@@ -176,42 +170,36 @@ fn apply(
             confirm(reason)?;
         }
         None if widens(&before, &after) => {
-            return Err("allowing agents more needs you to confirm it's you".into());
+            return Err(Refusal::new(
+                Why::Refused,
+                "allowing agents more needs you to confirm it's you",
+            ));
         }
         None => {}
     }
-    let mut all = read_all(file)?;
-    if next.is_null() {
-        all.shift_remove(SECTION);
-    } else {
-        all.insert(SECTION.into(), next.clone());
-    }
-    write_all(file, &all)
+    Ok(settings::set_section(file, SECTION, next)?)
 }
 
-static WRITING: Mutex<()> = Mutex::new(());
-
 #[tauri::command]
-pub async fn agents_apply(agents: Value, change: Option<String>) -> Result<(), String> {
+pub async fn agents_apply(agents: Value, change: Option<String>) -> Result<(), Refusal> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _held = WRITING.lock().map_err(|e| e.to_string())?;
-        let file = config_dir(|k| std::env::var(k).ok())?.join("settings.json");
-        apply(&file, &agents, change.as_deref(), presence::confirm)
+        settings::update(|file| Ok(apply(file, &agents, change.as_deref(), presence::confirm)))?
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| Refusal::from(e.to_string()))?
 }
 
 #[cfg(target_os = "macos")]
 mod presence {
+    use super::{Refusal, Why};
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::{NSError, NSString};
     use objc2_local_authentication::{LAContext, LAError, LAPolicy};
     use std::sync::mpsc;
 
-    pub fn confirm(reason: &str) -> Result<(), String> {
-        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    pub fn confirm(reason: &str) -> Result<(), Refusal> {
+        let (tx, rx) = mpsc::channel::<Result<(), Refusal>>();
         let reply = RcBlock::new(move |ok: Bool, error: *mut NSError| {
             let result = if ok.as_bool() {
                 Ok(())
@@ -226,10 +214,10 @@ mod presence {
                         ]
                         .contains(&LAError(e.code())) =>
                     {
-                        "you cancelled, so nothing changed".to_owned()
+                        Refusal::new(Why::Cancelled, "you cancelled, so nothing changed")
                     }
-                    Some(e) => format!("{}; nothing changed", e.localizedDescription()),
-                    None => "macOS didn't confirm it's you; nothing changed".to_owned(),
+                    Some(e) => Refusal::new(Why::Unconfirmed, e.localizedDescription().to_string()),
+                    None => Refusal::new(Why::Unconfirmed, "macOS didn't confirm it's you"),
                 })
             };
             let _ = tx.send(result);
@@ -244,23 +232,28 @@ mod presence {
             );
         }
         rx.recv()
-            .unwrap_or_else(|_| Err("macOS didn't answer; nothing changed".to_owned()))
+            .unwrap_or_else(|_| Err(Refusal::new(Why::Unconfirmed, "macOS didn't answer")))
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod presence {
-    pub fn confirm(_reason: &str) -> Result<(), String> {
-        Err("confirming it's you needs macOS".into())
+    use super::{Refusal, Why};
+
+    pub fn confirm(_reason: &str) -> Result<(), Refusal> {
+        Err(Refusal::new(
+            Why::Unconfirmed,
+            "confirming it's you needs macOS",
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{apply, config_dir, widens, Policy};
+    use super::{apply, widens, Policy, Refusal, Why};
     use serde_json::{json, Value};
     use std::cell::Cell;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     struct Dir(PathBuf);
 
@@ -287,49 +280,22 @@ mod tests {
         Policy::parse(v).unwrap()
     }
 
-    fn wider(before: &Value, after: &Value) -> bool {
-        widens(&policy(before), &policy(after))
-    }
-
     #[test]
-    fn higher_levels_new_folders_and_write_are_wider() {
-        assert!(wider(
-            &Value::Null,
-            &json!({ "winvm": { "mcp": "observe" } })
-        ));
-        assert!(wider(
-            &json!({ "winvm": { "mcp": "full" }, "instances": { "a": { "mcp": "observe" } } }),
-            &json!({ "winvm": { "mcp": "full" } })
-        ));
-        assert!(wider(
-            &Value::Null,
-            &json!({ "instances": { "a": { "cua": "interact" } } })
-        ));
-        assert!(wider(
-            &json!({ "winvm": { "folders": [{ "path": "~/Downloads", "ops": ["read"] }] } }),
-            &json!({ "winvm": { "folders": [{ "path": "~/Downloads", "ops": ["read", "write"] }] } })
-        ));
-        assert!(wider(
-            &Value::Null,
-            &json!({ "winvm": { "folders": [{ "path": "~/Work", "ops": [] }, { "path": "~/Pics", "ops": ["read"] }] } })
-        ));
-    }
-
-    #[test]
-    fn lower_or_equal_levels_and_removed_access_are_not_wider() {
-        assert!(!wider(
-            &json!({ "winvm": { "mcp": "full", "cua": "observe" } }),
-            &json!({ "winvm": { "mcp": "observe" } })
-        ));
-        assert!(!wider(
-            &json!({ "winvm": { "mcp": "interact" } }),
-            &json!({ "winvm": { "mcp": "interact" }, "instances": { "a": { "mcp": "interact" } } })
-        ));
-        assert!(!wider(
-            &json!({ "winvm": { "folders": [{ "path": "~/Downloads", "ops": ["read", "write"] }] } }),
-            &json!({ "winvm": { "folders": [{ "path": "~/Downloads", "ops": ["read"] }] } })
-        ));
-        assert!(!wider(&json!({ "winvm": { "mcp": "full" } }), &Value::Null));
+    fn widens_exactly_where_the_cli_says_it_does() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../packages/core/tests/fixtures/agent-widening.json");
+        let cases: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(file).expect("fixture")).unwrap();
+        assert!(cases.len() > 5);
+        for c in cases {
+            let expected = !c["widens"].as_array().expect("widens").is_empty();
+            assert_eq!(
+                widens(&policy(&c["before"]), &policy(&c["after"])),
+                expected,
+                "{}",
+                c["name"]
+            );
+        }
     }
 
     #[test]
@@ -338,14 +304,19 @@ mod tests {
         std::fs::write(dir.file(), "{\n  \"viewer.pauseOverlay\": false\n}\n").unwrap();
         let next = json!({ "winvm": { "mcp": "interact" } });
         let refused = apply(&dir.file(), &next, Some("allow it in winvm"), |_| {
-            Err("cancelled".into())
+            Err(Refusal::new(Why::Cancelled, "cancelled"))
         });
-        assert_eq!(refused, Err("cancelled".into()));
+        assert_eq!(refused.unwrap_err().kind, Why::Cancelled);
         assert_eq!(
             std::fs::read_to_string(dir.file()).unwrap(),
             "{\n  \"viewer.pauseOverlay\": false\n}\n"
         );
-        assert!(apply(&dir.file(), &next, None, |_| Ok(())).is_err());
+        assert_eq!(
+            apply(&dir.file(), &next, None, |_| Ok(()))
+                .unwrap_err()
+                .kind,
+            Why::Refused
+        );
         let asked = Cell::new(String::new());
         apply(&dir.file(), &next, Some("allow it in winvm"), |r| {
             asked.set(r.to_owned());
@@ -365,6 +336,14 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_reaches_the_app_as_its_kind_and_message() {
+        assert_eq!(
+            serde_json::to_value(Refusal::new(Why::Cancelled, "you cancelled")).unwrap(),
+            json!({ "kind": "cancelled", "message": "you cancelled" })
+        );
+    }
+
+    #[test]
     fn narrowing_never_asks_and_clearing_removes_the_section() {
         let dir = Dir::new("narrow");
         std::fs::write(
@@ -372,7 +351,7 @@ mod tests {
             r#"{"agents":{"winvm":{"mcp":"full"}},"other":1}"#,
         )
         .unwrap();
-        let never = |_: &str| -> Result<(), String> { panic!("narrowing asked") };
+        let never = |_: &str| -> Result<(), Refusal> { panic!("narrowing asked") };
         apply(
             &dir.file(),
             &json!({ "winvm": { "mcp": "observe" } }),
@@ -464,29 +443,5 @@ mod tests {
             |_| Ok(())
         )
         .is_err());
-    }
-
-    #[test]
-    fn finds_the_settings_folder_like_the_cli() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| {
-            move |k: &str| {
-                pairs
-                    .iter()
-                    .find(|(n, _)| *n == k)
-                    .map(|(_, v)| (*v).to_owned())
-            }
-        };
-        assert_eq!(
-            config_dir(env(&[("HOME", "/Users/t")])).unwrap(),
-            PathBuf::from("/Users/t/.config/winvm")
-        );
-        assert_eq!(
-            config_dir(env(&[("HOME", "/Users/t"), ("XDG_CONFIG_HOME", "/x/conf")])).unwrap(),
-            PathBuf::from("/x/conf/winvm")
-        );
-        assert_eq!(
-            config_dir(env(&[("HOME", "/Users/t"), ("XDG_CONFIG_HOME", "rel")])).unwrap(),
-            PathBuf::from("/Users/t/.config/winvm")
-        );
     }
 }
