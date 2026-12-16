@@ -115,6 +115,22 @@ try {
         `${at}: Settings fits the window`,
       )
       await shot(page, `${at}-vm`)
+      check(
+        await page.evaluate(
+          () => document.activeElement?.id === "settings-title",
+        ),
+        `${at}: Settings moves focus to its title, not a tab`,
+      )
+      await page.keyboard.press("Tab")
+      check(
+        await page.evaluate(
+          () =>
+            document.activeElement?.getAttribute("role") === "tab" &&
+            document.activeElement.getAttribute("aria-selected") === "true",
+        ),
+        `${at}: Tab reaches the selected tab next`,
+      )
+      await shot(page, `${at}-vm-keyboard`)
 
       await page
         .getByRole("switch", { name: "Save when Windows is idle", exact: true })
