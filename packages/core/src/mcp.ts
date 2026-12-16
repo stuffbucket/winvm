@@ -22,6 +22,7 @@ import {
   levelIn,
   loadPolicy,
   type MacDecision,
+  type MacGrant,
   macAccess,
   ONLY_USER,
   type Op,
@@ -33,6 +34,13 @@ import { Computer, DEFAULT_BOX } from "./cua"
 import { Extras, selectorSchema } from "./cuacmds"
 import { releaseVersion } from "./identity"
 import { keeperFiles, type MacFiles } from "./macfiles"
+import {
+  agentAccessNotice,
+  type Notice,
+  type Sent,
+  sendNotice,
+  unseen,
+} from "./notices"
 import { listInstances, pathsFor, readMeta } from "./paths"
 import * as qemu from "./qemu"
 import * as watcher from "./watch"
@@ -94,6 +102,7 @@ export interface Deps {
   authorize: typeof authorizeAgentCall
   macAccess(instance: string, path: string, op: Op): MacDecision
   macFiles(instance: string, signal?: AbortSignal): Promise<MacFiles>
+  notify(notice: Notice): Promise<Sent>
   policy(): Loaded
   guest(name: string): Guest
   active<T>(name: string, work: Promise<T>): Promise<T>
@@ -136,6 +145,7 @@ export function realDeps(): Deps {
     macAccess: (instance, path, op) => macAccess(instance, path, op),
     macFiles: async (instance, signal) =>
       await keeperFiles(instance, pathsFor(instance), signal),
+    notify: async (notice) => await sendNotice(notice),
     policy: () => loadPolicy(),
     guest: (name) => {
       const pid = qemuPid(name)
@@ -779,6 +789,19 @@ export class Tools {
       this.deps.macAccess(g.name, path, op)
     const macFilesFor = async (): Promise<MacFiles> =>
       await this.deps.macFiles(g.name, context?.signal)
+    const headsUp = async (
+      mac: MacGrant,
+      path: string,
+    ): Promise<string | null> => {
+      const access = {
+        instance: g.name,
+        tool: name,
+        path,
+        op: mac.op,
+        folders: mac.protectedFolders,
+      }
+      return unseen(access, await this.deps.notify(agentAccessNotice(access)))
+    }
     const copyOptions =
       context === undefined
         ? {}
@@ -941,6 +964,7 @@ export class Tools {
           async () => await g.agent(),
           macAccessFor,
           macFilesFor,
+          headsUp,
           from,
           to,
           copyOptions,
@@ -956,6 +980,7 @@ export class Tools {
           await g.agent(),
           macAccessFor,
           macFilesFor,
+          headsUp,
           from,
           to,
           copyOptions,

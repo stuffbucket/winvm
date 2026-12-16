@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn state_home(winvm_home: Option<String>, home: Option<String>) -> Option<PathBuf> {
+pub(crate) fn state_home(winvm_home: Option<String>, home: Option<String>) -> Option<PathBuf> {
     match winvm_home.filter(|h| !h.is_empty()) {
         Some(h) => Some(PathBuf::from(h)),
         None => home.map(|h| Path::new(&h).join(".local/state/winvm")),

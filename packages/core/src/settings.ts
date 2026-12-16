@@ -6,9 +6,15 @@ import { configDir } from "./xdg"
 
 export interface Settings {
   readonly "viewer.pauseOverlay": boolean
+  readonly "notifications.agentAccess": boolean
+  readonly "notifications.updates": boolean
 }
 
-export const SETTING_DEFAULTS: Settings = { "viewer.pauseOverlay": true }
+export const SETTING_DEFAULTS: Settings = {
+  "viewer.pauseOverlay": true,
+  "notifications.agentAccess": true,
+  "notifications.updates": true,
+}
 
 export type SettingKey = keyof Settings
 

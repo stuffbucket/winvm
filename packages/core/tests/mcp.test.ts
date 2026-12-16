@@ -241,6 +241,7 @@ function fakeDeps(
       },
       macAccess: o.macAccess ?? ALLOW_ALL.macAccess,
       macFiles: ALLOW_ALL.macFiles,
+      notify: ALLOW_ALL.notify,
       policy: o.policy ?? ALLOW_ALL.policy,
       guest,
       active: async (name, work) => {

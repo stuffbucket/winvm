@@ -14,6 +14,8 @@ import { type MacEntry, MacFileError, type MacFiles } from "./macfiles"
 
 export type MacAccess = (path: string, op: Op) => MacDecision
 
+export type HeadsUp = (g: MacGrant, path: string) => Promise<string | null>
+
 export type CopyAgent = Pick<
   agent.AgentClient,
   "list" | "mkdir" | "put" | "stream"
@@ -36,6 +38,16 @@ function granted(access: MacAccess, path: string, op: Op): MacGrant {
   return d
 }
 
+async function forewarn(
+  headsUp: HeadsUp,
+  g: MacGrant,
+  path: string,
+): Promise<void> {
+  if (g.protectedFolders.length === 0) return
+  const why = await headsUp(g, path)
+  if (why !== null) throw new CopyDenied(`Nothing was copied. ${why}`)
+}
+
 function checkWindowsNames(top: string, entries: readonly MacEntry[]): void {
   const children = new Map<string, string[]>()
   for (const e of entries) {
@@ -56,11 +68,13 @@ export async function copyToWindows(
   connect: () => Promise<CopyAgent>,
   access: MacAccess,
   macFiles: () => Promise<MacFiles>,
+  headsUp: HeadsUp,
   mac: string,
   to: string,
   options: TreeCopyOptions = {},
 ): Promise<Copied> {
   const top = granted(access, mac, "read")
+  await forewarn(headsUp, top, mac)
   const f = await macFiles()
   const entries = await f.list(top).catch((error: unknown) => {
     throw error instanceof MacFileError
@@ -100,6 +114,7 @@ export async function copyFromWindows(
   c: CopyAgent,
   access: MacAccess,
   macFiles: () => Promise<MacFiles>,
+  headsUp: HeadsUp,
   from: string,
   mac: string,
   options: TreeCopyOptions = {},
@@ -117,6 +132,7 @@ export async function copyFromWindows(
         ? top
         : granted(access, below(mac, e.relative.join("/")), "write"),
   }))
+  await forewarn(headsUp, top, mac)
   const f = await macFiles()
   let files = 0
   let bytes = 0

@@ -196,6 +196,7 @@ describe("Mac folders", () => {
       op: "write",
       from: "built-in",
       protectedByMacOS: false,
+      protectedFolders: [],
     })
     for (const other of [
       "~/winvm-transfer/other/a",
@@ -276,6 +277,7 @@ describe("Mac folders", () => {
     })
     const m = macAccess("test", "~/Downloads/a.zip", "read", env)
     expect(m.allowed && m.protectedByMacOS).toBe(true)
+    expect(m.allowed && m.protectedFolders).toEqual(["~/Downloads"])
     expect(
       macAccess(
         "test",

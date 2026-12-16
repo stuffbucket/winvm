@@ -121,6 +121,7 @@ export interface MacGrant {
   readonly op: Op
   readonly from: Source
   readonly protectedByMacOS: boolean
+  readonly protectedFolders: readonly MacOSProtected[]
 }
 
 export type Decision = Grant | Denial
@@ -206,6 +207,7 @@ export const MACOS_PROTECTED = [
   ICLOUD,
   "/Volumes",
 ] as const
+export type MacOSProtected = (typeof MACOS_PROTECTED)[number]
 
 interface HardDeny {
   readonly root: readonly string[]
@@ -268,6 +270,15 @@ const reachable = (path: readonly string[], env: Env): boolean =>
 
 const isMacOSProtected = (path: readonly string[], env: Env): boolean =>
   MACOS_PROTECTED.some((p) => under(path, expand(p, env)))
+
+const protectedAround = (
+  path: readonly string[],
+  env: Env,
+): readonly MacOSProtected[] =>
+  MACOS_PROTECTED.filter((p) => {
+    const root = expand(p, env)
+    return under(path, root) || under(root, path)
+  })
 
 function parseFolder(
   v: unknown,
@@ -527,6 +538,7 @@ function decideMac(
     op,
     from: best.rule.from,
     protectedByMacOS,
+    protectedFolders: protectedAround(abs, env),
   }
 }
 
