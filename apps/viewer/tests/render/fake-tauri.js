@@ -290,6 +290,8 @@
     }
   }
   const settings = {}
+  if (query.get("agents") !== null)
+    settings.agents = JSON.parse(query.get("agents"))
   const policy = {
     "autosave.enabled": true,
     "autosave.idleMinutes": 10,
@@ -382,6 +384,12 @@
         window.__titleWrites = [...(window.__titleWrites ?? []), set]
       }
       return out(rest.includes("--json") ? policy : "")
+    }
+    if (verb === "agents") {
+      const proposed = flag(rest, "check")
+      return proposed === undefined
+        ? out("", 2)
+        : out(JSON.stringify(JSON.parse(proposed)))
     }
     if (verb === "settings" && rest[0] === "--section") {
       const set = rest.find((a) => a.startsWith("--set="))
@@ -565,6 +573,16 @@
         if (cmd === "checkpoint_image") return await picture(args.path)
         if (cmd === "instance_usage") return usage()
         if (cmd === "fixture_label") return null
+        if (cmd === "home_dir") return "/Users/fixture"
+        if (cmd === "agents_apply") {
+          window.__agentApplies = [
+            ...(window.__agentApplies ?? []),
+            { agents: args.agents, change: args.change },
+          ]
+          if (args.agents === null) delete settings.agents
+          else settings.agents = args.agents
+          return null
+        }
         if (cmd === "windows_media_state")
           return query.get("media") === "ready"
             ? { kind: "ready", path: "/managed/Windows 11.iso" }
