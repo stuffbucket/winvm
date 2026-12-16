@@ -27,20 +27,20 @@ In the app, choose **Use with Claude** in the toolbar and click **Add** next
 to Claude Code or Claude Desktop. From a terminal:
 
 ```sh
-winvm mcp install claude-code -i demo       # claude mcp add -s user winvm-demo -- <winvm> mcp -i demo
-winvm mcp install claude-desktop -i demo    # edits Claude Desktop's settings; restart Claude Desktop
-winvm mcp status -i demo                    # which of the two have it
-winvm mcp uninstall claude-code -i demo     # or claude-desktop
+winvm mcp install claude-code       # claude mcp add -s user winvm -- <winvm> mcp
+winvm mcp install claude-desktop    # edits Claude Desktop's settings; restart Claude Desktop
+winvm mcp status                    # which of the two have it
+winvm mcp uninstall claude-code     # or claude-desktop
 ```
 
-Each instance becomes a server named `winvm-<instance>`. Then ask, for
-example: "Take a screenshot of Windows and tell me what's open", or "In
-Windows, install the latest Git and show me `git --version`".
+There is one server, named `winvm`, for every VM on the Mac. Then ask, for
+example: "Take a screenshot of Windows on demo and tell me what's open", or
+"In Windows on demo, install the latest Git and show me `git --version`".
 
 What `install` writes:
 
-- **Claude Code**: it runs `claude mcp add -s user winvm-<instance> --
-  <winvm> mcp -i <instance>`, so the server is there in every project. Claude
+- **Claude Code**: it runs `claude mcp add -s user winvm -- <winvm> mcp`,
+  so the server is there in every project. Claude
   Code keeps it in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`).
   `install` finds `claude` on `PATH` or where its installers put it
   (`~/.local/bin`, `~/.claude/local`, Homebrew); `WINVM_CLAUDE` names it
@@ -60,10 +60,29 @@ the CLI that ran it; from a source checkout, Bun and the script. If
 Running `install` again does nothing when the entry is already right, and
 updates it when winvm has moved. `--json` prints the result as JSON.
 
+### Replacing the old per-VM servers
+
+Earlier versions registered one server per VM, `winvm-<instance>`, started
+as `<winvm> mcp -i <instance>`. `install` adds `winvm` first and then removes
+those entries; `winvm mcp migrate` does the same for each client that still
+has one, and the app runs it each time it starts, so an upgrade needs nothing
+from you. Only entries that run winvm's own CLI with `mcp -i <instance>` are
+removed; another server whose name happens to start with `winvm-` is left
+alone. If a step fails, winvm stays registered and running `install` or
+`migrate` again finishes the job. `status` lists any old entries still there.
+
+Claude Code's "always allow" choices belong to a server name, so approvals
+given to `mcp__winvm-<instance>__*` don't carry over to `mcp__winvm__*`:
+Claude Code asks again the first time each tool runs.
+
+An old registration keeps working until it is replaced: `winvm mcp -i demo`
+still serves the 16 tools, uses `demo` when a call leaves `instance` out, and
+its instructions tell Claude the registration is outdated.
+
 To start the server by hand, for another MCP client:
 
 ```sh
-winvm mcp -i demo     # MCP over stdio; logs go to stderr
+winvm mcp     # MCP over stdio for every VM; logs go to stderr
 ```
 
 ### Streamable HTTP and progress
@@ -75,8 +94,10 @@ winvm mcp serve -i demo                  # http://127.0.0.1:4241/mcp
 winvm mcp serve -i demo --port 4242      # explicit alternate port
 ```
 
-The command prints one JSON object with the URL, bearer token, process ID and
-instance. It also writes that object to `WINVM_HOME/mcp-http.json` with mode
+The HTTP server operates only the instance named with `-i`, which it needs: a
+call that names another instance is refused, and one that leaves `instance`
+out uses it. The command prints one JSON object with the URL, bearer token,
+process ID and instance. It also writes that object to `WINVM_HOME/mcp-http.json` with mode
 0600 and removes the file when the process stops. Send the token as
 `Authorization: Bearer <token>`. The server binds only `127.0.0.1`, validates
 Host and Origin, and rejects unauthenticated requests.
@@ -126,11 +147,14 @@ References:
 
 ### The tools
 
-Every tool takes an optional `instance`. Without it, a tool uses the
-instance the server was started for (`-i`, else `WINVM_INSTANCE`, else
-`default`). When that instance isn't running, the tool says so ("Instance
-demo isn't running; start it with winvm start -i demo") and the server stays
-up.
+Every tool except `status` needs `instance`, the name of the VM to use. The
+server never picks one itself, not from `WINVM_INSTANCE` and not `default`:
+a call without it, or with a name that doesn't exist, is answered with the
+instances there are and whether each is running. `status` without `instance`
+lists them. When an instance isn't running, the tool says so ("Instance demo
+isn't running; start it with winvm start -i demo") and the server stays up.
+Each instance has its own queue for screen actions, so a slow VM doesn't hold
+up another.
 
 | tool | what it does |
 |---|---|
@@ -147,7 +171,7 @@ up.
 | `list_files {path?, hidden?}` | a Windows folder (default the Desktop) |
 | `copy_to_windows {mac_path, windows_path}` | copy a file or folder from the Mac into Windows |
 | `copy_from_windows {windows_path, mac_path}` | copy a file or folder from Windows to the Mac |
-| `status` | running or not, screen and screenshot size, Windows version |
+| `status {instance?}` | without `instance`, every VM and whether it is running; with it, running or not, screen and screenshot size, Windows version |
 
 Screen tools use the same executor and coordinates as `cua` below. `run`,
 `list_files` and the copies use the in-guest agent, which winvm installs on
@@ -329,8 +353,8 @@ and 750 output tokens. Most model calls took about 2 seconds.
   cancellation, stdio and Streamable HTTP framing. State for an instance is
   dropped when its QEMU process changes.
 - `mcphttp.ts` owns the authenticated loopback listener and its state file.
-  `mcpcmds.ts` owns `mcp install`, `uninstall`, `status` and transport command
-  dispatch.
+  `mcpcmds.ts` owns `mcp install`, `uninstall`, `migrate`, `status` and
+  transport command dispatch.
 - `run` wraps PowerShell commands so errors come back as text: with
   `-EncodedCommand` and redirected output, Windows PowerShell writes them as
   CLIXML. The command itself goes on stdin (base64 of its UTF-8), so its
