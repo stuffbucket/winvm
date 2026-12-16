@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os"
 import { resolve, win32 } from "node:path"
 
-import { AgentClient, AgentError } from "../src/agent"
+import { AgentClient, AgentError, writeToken } from "../src/agent"
 import {
   destination,
   execResult,
@@ -41,19 +41,24 @@ import {
   type DirEntry,
   type DirListing,
   DisplayHost,
+  EXEC_KEEP,
+  freshEnv,
   isWithin,
   launcherArgv,
   normalizeDir,
   parseLauncherPid,
   parseRecycled,
+  parseRegExport,
   parseTasklist,
   recycleFailure,
   recycleScript,
+  StreamCapture,
   startAgent,
   taskkillArgv,
   writeUpload,
 } from "../src/guestagent"
 import type { Paths } from "../src/paths"
+import { FakeAgent } from "./fakes/agent"
 
 let dir: string
 let tokenFile: string
@@ -980,6 +985,216 @@ describe("how busy Windows' processors are", () => {
   })
 })
 
+describe("exec output, kept to a bound", () => {
+  const bytes = (s: string): Uint8Array => new TextEncoder().encode(s)
+
+  it("keeps the start and the end of a stream and counts what it left out", () => {
+    const c = new StreamCapture({ head: 4, tail: 4 })
+    for (const s of ["ab", "cdefgh", "ijklmnopq"]) c.push(bytes(s))
+    expect(c.result()).toEqual({
+      text: "abcd\n… [9 bytes left out] …\nnopq",
+      omitted: 9,
+    })
+    const ring = new StreamCapture({ head: 0, tail: 4 })
+    for (const s of ["abc", "def", "gh"]) ring.push(bytes(s))
+    expect(ring.result().text).toBe("\n… [4 bytes left out] …\nefgh")
+    ring.push(bytes("123456789"))
+    expect(ring.result().text).toBe("\n… [13 bytes left out] …\n6789")
+  })
+
+  it("keeps characters whole", () => {
+    const e = bytes("é")
+    const whole = new StreamCapture({ head: 1, tail: 1 })
+    whole.push(e.subarray(0, 1))
+    whole.push(e.subarray(1))
+    expect(whole.result()).toEqual({ text: "é", omitted: 0 })
+    const cut = new StreamCapture({ head: 2, tail: 2 })
+    cut.push(bytes("aézzéb"))
+    expect(cut.result().text).toBe("a\n… [4 bytes left out] …\nb")
+  })
+
+  it(
+    "reads a runaway command to its end but returns a bounded part of it",
+    async () => {
+      const total = 5_000_000
+      const r = await client.exec([
+        "sh",
+        "-c",
+        `head -c ${String(total - 3)} /dev/zero | tr '\\0' a; printf END; echo small >&2`,
+      ])
+      expect(r.code).toBe(0)
+      const omitted = total - EXEC_KEEP.head - EXEC_KEEP.tail
+      expect(r.omittedBytes).toEqual({ stdout: omitted, stderr: 0 })
+      const marker = `\n… [${String(omitted)} bytes left out] …\n`
+      expect(r.stdout).toBe(
+        `${"a".repeat(EXEC_KEEP.head)}${marker}${"a".repeat(EXEC_KEEP.tail - 3)}END`,
+      )
+      expect(r.stderr).toBe("small\n")
+    },
+    SLOW_HOST_MS,
+  )
+
+  it("says nothing of left-out bytes when nothing was", async () => {
+    const r = await client.exec(["sh", "-c", "echo hi"])
+    expect(r.omittedBytes).toBeUndefined()
+  })
+})
+
+describe("the environment a command gets", () => {
+  const hex = (value: string): string => {
+    const pairs = [...Buffer.from(`${value}\0`, "utf16le")].map((b) =>
+      b.toString(16).padStart(2, "0"),
+    )
+    const lines: string[] = []
+    for (let i = 0; i < pairs.length; i += 20)
+      lines.push(pairs.slice(i, i + 20).join(","))
+    return `hex(2):${lines.join(",\\\r\n  ")}`
+  }
+  const quote = (s: string): string =>
+    `"${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`
+  const regFile = (
+    key: string,
+    vars: Readonly<Record<string, string | { readonly expand: string }>>,
+  ): Buffer =>
+    Buffer.from(
+      `\ufeff${[
+        "Windows Registry Editor Version 5.00",
+        "",
+        `[${key}]`,
+        ...Object.entries(vars).map(
+          ([name, v]) =>
+            `${quote(name)}=${typeof v === "string" ? quote(v) : hex(v.expand)}`,
+        ),
+        `"Count"=dword:00000001`,
+        "",
+        "",
+      ].join("\r\n")}`,
+      "utf16le",
+    )
+
+  it("reads string and expandable values from reg export, and only those", () => {
+    const text = [
+      "Windows Registry Editor Version 5.00",
+      "",
+      "[HKEY_CURRENT_USER\\Environment]",
+      '"OneDrive"="C:\\\\Users\\\\A \\"x\\"\\\\OneDrive"',
+      '"P"=hex(2):25,00,41,00,\\',
+      "  25,00,00,00",
+      '"Empty"=hex(2):00,00',
+      '"Count"=dword:00000001',
+      '@="default"',
+      "",
+    ].join("\r\n")
+    expect(parseRegExport(text)).toEqual([
+      { name: "OneDrive", value: 'C:\\Users\\A "x"\\OneDrive', expand: false },
+      { name: "P", value: "%A%", expand: true },
+      { name: "Empty", value: "", expand: true },
+    ])
+  })
+
+  it("builds Windows' logon environment: machine, then user, PATH joined, names folded", () => {
+    const base = {
+      Path: "stale",
+      USERPROFILE: "C:\\Users\\A",
+      SystemRoot: "C:\\Windows",
+      TEMP: "C:\\stale",
+    }
+    const machine = [
+      { name: "Path", value: "%SystemRoot%\\system32;", expand: true },
+      { name: "TEMP", value: "%SystemRoot%\\TEMP", expand: true },
+      { name: "SystemRoot", value: "C:\\Windows", expand: false },
+    ]
+    const user = [
+      { name: "PATH", value: "%USERPROFILE%\\bin", expand: true },
+      { name: "TEMP", value: "%USERPROFILE%\\Temp", expand: true },
+      { name: "Foo", value: "%Nope%", expand: true },
+    ]
+    expect(freshEnv(base, machine, user, {}, true)).toEqual({
+      PATH: "C:\\Windows\\system32;C:\\Users\\A\\bin",
+      USERPROFILE: "C:\\Users\\A",
+      SystemRoot: "C:\\Windows",
+      TEMP: "C:\\Users\\A\\Temp",
+      Foo: "%Nope%",
+    })
+    expect(
+      freshEnv(base, machine, user, { temp: "D:\\t", path: "only" }, true),
+    ).toEqual({
+      path: "only",
+      USERPROFILE: "C:\\Users\\A",
+      SystemRoot: "C:\\Windows",
+      temp: "D:\\t",
+      Foo: "%Nope%",
+    })
+  })
+
+  it(
+    "reads the registry again for every command, under a request's own env",
+    async () => {
+      const regDir = mkdtempSync(resolve(tmpdir(), "winvm-reg-"))
+      const fake = resolve(regDir, "reg")
+      writeFileSync(
+        fake,
+        `#!/bin/sh\ncase "$2" in\n  HKLM*) cp "${regDir}/machine.reg" "$3" ;;\n  HKCU*) cp "${regDir}/user.reg" "$3" ;;\nesac\n`,
+      )
+      chmodSync(fake, 0o755)
+      const machine = (): void => {
+        writeFileSync(
+          resolve(regDir, "machine.reg"),
+          regFile("HKEY_LOCAL_MACHINE\\SYSTEM\\Environment", {
+            Path: { expand: "%WINVM_T_ROOT%\\bin" },
+            WINVM_T_ROOT: "/m",
+          }),
+        )
+      }
+      const user = (foo: string): void => {
+        writeFileSync(
+          resolve(regDir, "user.reg"),
+          regFile("HKEY_CURRENT_USER\\Environment", {
+            WINVM_T_FOO: foo,
+            Path: { expand: "%HOME%\\u" },
+            WINVM_T_QUOTE: 'a"b\\c',
+          }),
+        )
+      }
+      machine()
+      user("one")
+      process.env.WINVM_REG_EXE = fake
+      const reg = startAgent({
+        port: 0,
+        hostname: "127.0.0.1",
+        tokenFile,
+        allowFrom: ["127.0.0.1", "::1"],
+      })
+      delete process.env.WINVM_REG_EXE
+      const c = new AgentClient(`http://127.0.0.1:${String(reg.port)}`, TOKEN)
+      const show = async (env?: Record<string, string>): Promise<string> =>
+        (
+          await c.exec(
+            [
+              "sh",
+              "-c",
+              'printf "%s|%s|%s|%s" "$WINVM_T_FOO" "$Path" "$WINVM_T_QUOTE" "$HOME"',
+            ],
+            env === undefined ? {} : { env },
+          )
+        ).stdout
+      const home = process.env.HOME ?? ""
+      try {
+        expect(await show()).toBe(`one|/m\\bin;${home}\\u|a"b\\c|${home}`)
+        user("two")
+        expect((await show()).split("|")[0]).toBe("two")
+        expect((await show({ WINVM_T_FOO: "mine" })).split("|")[0]).toBe("mine")
+        rmSync(resolve(regDir, "machine.reg"))
+        expect(await show()).toBe(`|||${home}`)
+      } finally {
+        reg.stop()
+        rmSync(regDir, { recursive: true, force: true })
+      }
+    },
+    SLOW_HOST_MS,
+  )
+})
+
 describe("parsers", () => {
   it("launches on Windows through the session launcher, hidden, as itself", () => {
     const ris = "C:\\ProgramData\\winvm\\agent\\runinsession.exe"
@@ -1093,4 +1308,76 @@ describe("the guest's power button", () => {
         script.indexOf("powercfg.exe /setactive SCHEME_CURRENT"),
       )
     })
+})
+
+describe("the agent's token in the guest", () => {
+  const TOKEN_PATH = "C:\\ProgramData\\winvm\\agent\\token"
+  let qga: FakeAgent
+  let steps: string[]
+  let exitcode = 0
+  beforeAll(async () => {
+    qga = new FakeAgent(resolve(dir, "token-qga.sock"))
+    qga.handler = (req) => {
+      const a = (req.arguments ?? {}) as Record<string, unknown>
+      if (req.execute === "guest-exec") {
+        const written = qga.files.has(TOKEN_PATH) ? "after" : "before"
+        steps.push(
+          `exec ${written} the write: ${(a.arg as string[]).join(" ")}`,
+        )
+        return { return: { pid: 7 } }
+      }
+      if (req.execute === "guest-exec-status")
+        return { return: { exited: true, exitcode, "out-data": "" } }
+      return { return: {} }
+    }
+    await qga.listen()
+  })
+  afterAll(async () => {
+    await qga.close()
+  })
+
+  const run = async (): Promise<unknown> => {
+    steps = []
+    qga.files.clear()
+    return await writeToken(qga.path, "s3cret").catch((e: unknown) => e)
+  }
+
+  it("locks the directory to Administrators and SYSTEM, and repairs an old token, before writing", async () => {
+    exitcode = 0
+    expect(await run()).toBeUndefined()
+    expect(steps).toHaveLength(1)
+    const cmd = steps[0] ?? ""
+    expect(cmd).toStartWith("exec before the write: /d /c ")
+    expect(cmd).toContain(
+      "icacls C:\\ProgramData\\winvm\\agent /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F",
+    )
+    expect(cmd).toContain(
+      `if exist ${TOKEN_PATH} (icacls ${TOKEN_PATH} /setowner *S-1-5-32-544 /q && icacls ${TOKEN_PATH} /reset /q)`,
+    )
+    expect(cmd.indexOf("/inheritance:r")).toBeLessThan(cmd.indexOf("/reset"))
+    expect(qga.files.get(TOKEN_PATH)?.toString()).toBe("s3cret")
+  })
+
+  it("writes no token when the directory could not be locked", async () => {
+    exitcode = 5
+    const e = await run()
+    expect(e).toBeInstanceOf(Error)
+    expect((e as Error).message).toContain("Administrators and SYSTEM")
+    expect(qga.files.has(TOKEN_PATH)).toBe(false)
+  })
+
+  it("is locked by the installer too, before anything is copied, and every file is reset to it", () => {
+    const script = readFileSync(
+      resolve(import.meta.dir, "../assets/agent-install.ps1"),
+      "utf8",
+    )
+    const lock = script.indexOf(
+      'icacls $Dest /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"',
+    )
+    expect(lock).toBeGreaterThan(0)
+    expect(lock).toBeLessThan(script.indexOf("Copy-Item"))
+    expect(script.indexOf('icacls "$Dest\\*" /reset /t /c /q')).toBeGreaterThan(
+      script.indexOf('Copy-Item (Join-Path $Source "guestagent.ts")'),
+    )
+  })
 })

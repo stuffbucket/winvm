@@ -6,6 +6,7 @@ import {
   type Stats as FileStats,
   mkdirSync,
   readFileSync,
+  rmSync,
   statSync,
 } from "node:fs"
 import {
@@ -19,7 +20,7 @@ import {
   statfs,
   utimes,
 } from "node:fs/promises"
-import { cpus, freemem, homedir, totalmem } from "node:os"
+import { cpus, freemem, homedir, tmpdir, totalmem } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import type {
   Server,
@@ -29,7 +30,7 @@ import type {
   WebSocketHandler,
 } from "bun"
 
-export const AGENT_VERSION = 14
+export const AGENT_VERSION = 15
 export const GUEST_PORT = 7801
 export const WINDOWS_DIR = "C:\\ProgramData\\winvm\\agent"
 
@@ -59,6 +60,7 @@ export interface ExecResponse {
   readonly stderr: string
   readonly ms: number
   readonly timedOut: boolean
+  readonly omittedBytes?: { readonly stdout: number; readonly stderr: number }
 }
 export interface PwshResponse {
   readonly code: number
@@ -143,13 +145,186 @@ function sameSecret(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
+export const EXEC_KEEP = { head: 256 * 1024, tail: 768 * 1024 } as const
+
+export class StreamCapture {
+  private readonly keep: { readonly head: number; readonly tail: number }
+  private readonly head: Uint8Array[] = []
+  private headLen = 0
+  private ring: Uint8Array | null = null
+  private ringPos = 0
+  private ringLen = 0
+  private total = 0
+
+  constructor(
+    keep: { readonly head: number; readonly tail: number } = EXEC_KEEP,
+  ) {
+    this.keep = keep
+  }
+
+  push(chunk: Uint8Array): void {
+    this.total += chunk.length
+    const take = Math.min(this.keep.head - this.headLen, chunk.length)
+    if (take > 0) {
+      this.head.push(chunk.slice(0, take))
+      this.headLen += take
+    }
+    const rest = chunk.subarray(take)
+    if (rest.length === 0 || this.keep.tail === 0) return
+    this.ring ??= new Uint8Array(this.keep.tail)
+    const ring = this.ring
+    if (rest.length >= ring.length) {
+      ring.set(rest.subarray(rest.length - ring.length))
+      this.ringPos = 0
+    } else {
+      const first = Math.min(rest.length, ring.length - this.ringPos)
+      ring.set(rest.subarray(0, first), this.ringPos)
+      ring.set(rest.subarray(first), 0)
+      this.ringPos = (this.ringPos + rest.length) % ring.length
+    }
+    this.ringLen = Math.min(this.ringLen + rest.length, ring.length)
+  }
+
+  result(): { readonly text: string; readonly omitted: number } {
+    const ring = this.ring ?? new Uint8Array(0)
+    const tail =
+      this.ringLen < ring.length
+        ? ring.subarray(0, this.ringLen)
+        : Buffer.concat([
+            ring.subarray(this.ringPos),
+            ring.subarray(0, this.ringPos),
+          ])
+    const head = Buffer.concat(this.head)
+    const omitted = this.total - this.headLen - this.ringLen
+    if (omitted === 0)
+      return {
+        text: new TextDecoder().decode(Buffer.concat([head, tail])),
+        omitted,
+      }
+    let skip = 0
+    while (skip < 3 && ((tail[skip] ?? 0) & 0xc0) === 0x80) skip += 1
+    return {
+      text: `${new TextDecoder().decode(head, { stream: true })}\n… [${String(omitted)} bytes left out] …\n${new TextDecoder().decode(tail.subarray(skip))}`,
+      omitted,
+    }
+  }
+}
+
 async function drain(
   s: ReadableStream<Uint8Array>,
-  sink: string[],
+  sink: StreamCapture,
 ): Promise<void> {
-  const dec = new TextDecoder()
-  for await (const chunk of s) sink.push(dec.decode(chunk, { stream: true }))
-  sink.push(dec.decode())
+  for await (const chunk of s) sink.push(chunk)
+}
+
+export interface RegVar {
+  readonly name: string
+  readonly value: string
+  readonly expand: boolean
+}
+
+type Env = Readonly<Record<string, string | undefined>>
+
+export const ENV_KEYS = [
+  "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+  "HKCU\\Environment",
+] as const
+
+const unescapeReg = (s: string): string => s.replace(/\\(.)/g, "$1")
+
+export function parseRegExport(text: string): RegVar[] {
+  const vars: RegVar[] = []
+  for (const line of text.replace(/,\\\r?\n\s*/g, ",").split(/\r?\n/)) {
+    const m =
+      /^"((?:[^"\\]|\\.)*)"=(?:"((?:[^"\\]|\\.)*)"|hex\(2\):([0-9a-f,]*))$/i.exec(
+        line,
+      )
+    if (m === null) continue
+    const name = unescapeReg(m[1] ?? "")
+    vars.push(
+      m[2] === undefined
+        ? {
+            name,
+            value: Buffer.from((m[3] ?? "").replaceAll(",", ""), "hex")
+              .toString("utf16le")
+              .replace(/\0+$/, ""),
+            expand: true,
+          }
+        : { name, value: unescapeReg(m[2]), expand: false },
+    )
+  }
+  return vars
+}
+
+const LIST_VARS = new Set(["PATH", "LIBPATH", "OS2LIBPATH"])
+
+export function freshEnv(
+  base: Env,
+  machine: readonly RegVar[],
+  user: readonly RegVar[],
+  overrides: Env = {},
+  fold: boolean = isWin,
+): Record<string, string> {
+  const vars = new Map<string, readonly [string, string]>()
+  const key = (name: string): string => (fold ? name.toUpperCase() : name)
+  const set = (name: string, value: string | undefined): void => {
+    if (value !== undefined) vars.set(key(name), [name, value])
+  }
+  const expand = (s: string): string =>
+    s.replace(/%([^%]+)%/g, (m, name: string) => vars.get(key(name))?.[1] ?? m)
+  for (const [name, value] of Object.entries(base)) set(name, value)
+  const lists = new Map<string, string>()
+  for (const scope of [machine, user])
+    for (const expanding of [false, true])
+      for (const v of scope) {
+        if (v.expand !== expanding) continue
+        let value = expanding ? expand(v.value) : v.value
+        const list = v.name.toUpperCase()
+        if (LIST_VARS.has(list)) {
+          const before = lists.get(list)
+          if (before !== undefined && before !== "")
+            value = `${before.replace(/;+$/, "")};${value}`
+          lists.set(list, value)
+        }
+        set(v.name, value)
+      }
+  for (const [name, value] of Object.entries(overrides)) set(name, value)
+  return Object.fromEntries(vars.values())
+}
+
+async function regExport(exe: string, key: string): Promise<RegVar[]> {
+  const file = join(tmpdir(), `winvm-env-${randomBytes(8).toString("hex")}.reg`)
+  try {
+    const p = Bun.spawn([exe, "export", key, file, "/y"], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    const code = await p.exited
+    if (code !== 0)
+      throw new Error(`${exe} export ${key} exited ${String(code)}`)
+    return parseRegExport(readFileSync(file, "utf16le").replace(/^﻿/, ""))
+  } finally {
+    rmSync(file, { force: true })
+  }
+}
+
+async function childEnv(overrides?: Env): Promise<Record<string, string>> {
+  const exe =
+    process.env.WINVM_REG_EXE ??
+    (isWin ? "C:\\Windows\\System32\\reg.exe" : undefined)
+  if (exe === undefined) return freshEnv(process.env, [], [], overrides)
+  try {
+    const [machine = [], user = []] = await Promise.all(
+      ENV_KEYS.map(async (k) => await regExport(exe, k)),
+    )
+    return freshEnv(process.env, machine, user, overrides)
+  } catch (error) {
+    console.error(
+      `could not read the environment from the registry; using the agent's own: ${error instanceof Error ? error.message : String(error)}`,
+    )
+    return freshEnv(process.env, [], [], overrides)
+  }
 }
 
 export const taskkillArgv = (pid: number): string[] => [
@@ -181,7 +356,7 @@ async function runExec(
   const t0 = performance.now()
   const p = Bun.spawn([...r.argv], {
     ...(r.cwd === undefined ? {} : { cwd: r.cwd }),
-    env: r.env === undefined ? process.env : { ...process.env, ...r.env },
+    env: await childEnv(r.env),
     stdin: r.stdin === undefined ? "ignore" : new TextEncoder().encode(r.stdin),
     stdout: "pipe",
     stderr: "pipe",
@@ -190,8 +365,8 @@ async function runExec(
   onStarted?.(() => {
     killTree(p.pid)
   })
-  const out: string[] = []
-  const err: string[] = []
+  const out = new StreamCapture()
+  const err = new StreamCapture()
   let timedOut = false
   const killer = setTimeout(() => {
     timedOut = true
@@ -201,12 +376,17 @@ async function runExec(
   const code = await p.exited
   clearTimeout(killer)
   await Promise.race([drained, Bun.sleep(500)])
+  const o = out.result()
+  const e = err.result()
   return {
     code,
-    stdout: out.join(""),
-    stderr: err.join(""),
+    stdout: o.text,
+    stderr: e.text,
     ms: performance.now() - t0,
     timedOut,
+    ...(o.omitted + e.omitted > 0
+      ? { omittedBytes: { stdout: o.omitted, stderr: e.omitted } }
+      : {}),
   }
 }
 
@@ -327,7 +507,7 @@ async function launch(r: LaunchRequest): Promise<{ readonly pid: number }> {
   const [exe, ...rest] = r.argv
   if (exe === undefined) throw new Error("argv is empty")
   const cwd = r.cwd === undefined ? {} : { cwd: r.cwd }
-  const env = r.env === undefined ? process.env : { ...process.env, ...r.env }
+  const env = await childEnv(r.env)
   const ris = `${dirname(import.meta.path)}\\runinsession.exe`
   if (isWin && existsSync(ris)) {
     const p = Bun.spawn(launcherArgv(ris, r.argv), {
@@ -1428,6 +1608,7 @@ class Spawner {
 
   constructor(onDeath: () => void) {
     this.proc = Bun.spawn([process.execPath, import.meta.path, "--spawner"], {
+      env: process.env,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "inherit",
@@ -2314,6 +2495,24 @@ function flag(argv: readonly string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined
 }
 
+function parentGone(pid: number): boolean {
+  if (!isWin) return process.ppid !== pid
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return (error as { code?: string }).code !== "EPERM"
+  }
+}
+
+function watchParent(pid: number, gone: () => void): void {
+  const t = setInterval(() => {
+    if (!parentGone(pid)) return
+    clearInterval(t)
+    gone()
+  }, 2000)
+}
+
 const EXIT_COULD_NOT_START = 2
 const STALE_LIMIT_MS = 10 * 60_000
 const BACKOFF_MAX_MS = 30_000
@@ -2401,13 +2600,48 @@ async function supervise(argv: readonly string[]): Promise<never> {
   const readToken = tokenReader(
     flag(argv, "token-file") ?? `${WINDOWS_DIR}\\token`,
   )
+  let agent: Bun.Subprocess | null = null
+  let stopping = false
+  const stop = async (signo: number): Promise<void> => {
+    if (stopping) return
+    stopping = true
+    const a = agent
+    if (a !== null) {
+      a.kill()
+      const timer = setTimeout(() => {
+        a.kill("SIGKILL")
+      }, 5000)
+      await a.exited
+      clearTimeout(timer)
+    }
+    process.exit(128 + signo)
+  }
+  for (const [s, n] of [
+    ["SIGHUP", 1],
+    ["SIGINT", 2],
+    ["SIGTERM", 15],
+  ] as const)
+    process.on(s, () => void stop(n))
+  process.on("exit", () => agent?.kill())
   process.exit(
     await superviseLoop(
       {
-        run: async () =>
-          await Bun.spawn([process.execPath, import.meta.path, ...argv], {
-            stdio: ["ignore", "inherit", "inherit"],
-          }).exited,
+        run: async () => {
+          if (stopping) return 0
+          agent = Bun.spawn(
+            [
+              process.execPath,
+              import.meta.path,
+              ...argv,
+              "--parent-pid",
+              String(process.pid),
+            ],
+            { stdio: ["ignore", "inherit", "inherit"] },
+          )
+          const code = await agent.exited
+          agent = null
+          return code
+        },
         serves: async () => await agentServes(port, readToken()),
         sleep: async (ms) => {
           await Bun.sleep(ms)
@@ -2431,8 +2665,9 @@ if (import.meta.main) {
   } else {
     const allow = flag(argv, "allow-from")
     const logFile = flag(argv, "log")
+    const parent = Number(flag(argv, "parent-pid") ?? 0)
     try {
-      startAgent(
+      const running = startAgent(
         {
           port: Number(flag(argv, "port") ?? GUEST_PORT),
           hostname: flag(argv, "hostname") ?? "0.0.0.0",
@@ -2442,6 +2677,12 @@ if (import.meta.main) {
         },
         () => process.exit(3),
       )
+      if (parent > 0)
+        watchParent(parent, () => {
+          appendLog(logFile, `supervisor ${String(parent)} is gone; exiting`)
+          running.stop()
+          process.exit(0)
+        })
     } catch (error) {
       if (logFile !== undefined)
         appendFileSync(

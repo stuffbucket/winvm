@@ -31,14 +31,17 @@ function freePort(): number {
   return p
 }
 
-function supervisor(extra: readonly string[] = []): Bun.Subprocess {
+function supervisor(
+  extra: readonly string[] = [],
+  on: number = port,
+): Bun.Subprocess {
   const p = Bun.spawn(
     [
       process.execPath,
       AGENT,
       "--supervise",
       "--port",
-      String(port),
+      String(on),
       "--hostname",
       "127.0.0.1",
       "--token-file",
@@ -47,14 +50,32 @@ function supervisor(extra: readonly string[] = []): Bun.Subprocess {
       logFile,
       ...extra,
     ],
-    { stdio: ["ignore", "ignore", "ignore"] },
+    { stdio: ["ignore", "ignore", "ignore"], detached: true },
   )
   children.push(p)
   return p
 }
 
-async function untilServing(): Promise<void> {
-  const c = new AgentClient(`http://127.0.0.1:${String(port)}`, TOKEN)
+function killGroup(pgid: number): void {
+  try {
+    process.kill(-pgid, "SIGKILL")
+  } catch {}
+}
+
+function killAll(): void {
+  for (const c of children) killGroup(c.pid)
+}
+
+const group = (pgid: number): string[] =>
+  Bun.spawnSync(["ps", "-A", "-o", "pgid=,command="])
+    .stdout.toString()
+    .split("\n")
+    .map((l) => /^\s*(\d+)\s+(.*)$/.exec(l))
+    .filter((m) => m !== null && Number(m[1]) === pgid)
+    .map((m) => m?.[2] ?? "")
+
+async function untilServing(on: number = port): Promise<void> {
+  const c = new AgentClient(`http://127.0.0.1:${String(on)}`, TOKEN)
   for (;;) {
     if (
       await c.health(1000).then(
@@ -77,7 +98,15 @@ const logLines = (): string[] => {
   }
 }
 
+const onSignal = (): void => {
+  killAll()
+  process.exit(130)
+}
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+
 beforeAll(() => {
+  process.on("exit", killAll)
+  for (const s of SIGNALS) process.on(s, onSignal)
   dir = mkdtempSync(resolve(tmpdir(), "winvm-supervise-"))
   tokenFile = resolve(dir, "token")
   logFile = resolve(dir, "agent.log")
@@ -85,7 +114,9 @@ beforeAll(() => {
   port = freePort()
 })
 afterAll(() => {
-  for (const c of children) c.kill()
+  killAll()
+  process.off("exit", killAll)
+  for (const s of SIGNALS) process.off(s, onSignal)
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -128,6 +159,30 @@ describe("two supervisors started at the same moment", () => {
     },
     SLOW_HOST_MS,
   )
+})
+
+describe("a supervisor that is stopped", () => {
+  for (const signal of ["SIGTERM", "SIGKILL"] as const)
+    it(
+      `takes its agent and the agent's spawner with it on ${signal}`,
+      async () => {
+        const on = freePort()
+        const sup = supervisor([], on)
+        try {
+          await untilServing(on)
+          while (group(sup.pid).length < 3) await Bun.sleep(100)
+          sup.kill(signal)
+          await sup.exited
+          const deadline = Date.now() + 10_000
+          while (group(sup.pid).length > 0 && Date.now() < deadline)
+            await Bun.sleep(100)
+          expect(group(sup.pid)).toEqual([])
+        } finally {
+          killGroup(sup.pid)
+        }
+      },
+      SLOW_HOST_MS,
+    )
 })
 
 describe("agentServes", () => {

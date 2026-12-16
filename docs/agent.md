@@ -112,7 +112,7 @@ const c = await agent.ensure(name)    // connect; else adopt an agent already in
 const c = await agent.connect(name)   // null when no agent answers
 await agent.install(name, { log })    // force a (re)install
 
-await c.exec(argv, { cwd, env, stdin, timeoutMs, verbatim })  // {code, stdout, stderr, ms, timedOut}
+await c.exec(argv, { cwd, env, stdin, timeoutMs, verbatim })  // {code, stdout, stderr, ms, timedOut, omittedBytes?}
 await c.pwsh(script)                  // a warm Windows PowerShell: {code, output, ms, timedOut}
 await c.put(guestPath, data)          // data: bytes, string, Blob or stream
 await c.putFile(hostPath, guestPath)
@@ -191,9 +191,16 @@ Inside the guest, `http://10.0.2.2:<port>` reaches the host's loopback.
 
 Each instance has a random 32-byte token. The host writes it over qemu-ga to
 `C:\ProgramData\winvm\agent\token`, readable only by Administrators and
-SYSTEM. Every request must send `Authorization: Bearer <token>`, except that
-`GET /term` may offer the subprotocol `winvm-token.<token>` instead, because a
-browser's WebSocket cannot set headers (see [Terminal](#terminal)). Without a
+SYSTEM. A file created under ProgramData is readable by every user, so the
+agent's directory does not inherit from ProgramData: it grants Administrators
+and SYSTEM only, and its files inherit that. `agent-install.ps1` locks it
+before copying anything in and then resets every file in it. Before each token
+write, the host locks it again and gives an existing token, perhaps from an
+image built before the lock, to Administrators with that inherited ACL
+(`writeToken` in `agent.ts`). Every request must send
+`Authorization: Bearer <token>`, except that `GET /term` may offer the
+subprotocol `winvm-token.<token>` instead, because a browser's WebSocket
+cannot set headers (see [Terminal](#terminal)). Without a
 token file, the agent refuses every request.
 
 The agent re-reads the token file when it changes. This lets the host take
@@ -246,8 +253,8 @@ line), before it replaces the files, and again just before it starts the new
 tree.
 
 An existing guest that already has a duplicate supervisor (agent version 11 or
-older) is cleaned by `winvm agent connect`: the version differs from 13, so it
-reinstalls, and step 1 ends both supervisors. Without reinstalling, end the
+older) is cleaned by `winvm agent connect`: its version is not the current
+one, so it reinstalls, and step 1 ends both supervisors. Without reinstalling, end the
 supervisors that are not the parent of the agent holding the port, in the
 guest (`winvm exec -i NAME -- powershell -NoProfile -Command "..."`):
 
@@ -318,6 +325,26 @@ Launched programs therefore keep running when the agent restarts. Console
 programs get a console with no window. Node-style `detached` is not used: it
 starts programs with no console at all, and Windows PowerShell started that
 way exits without running anything.
+
+### A command's environment and output
+
+Each `exec` and `launch` (and so each terminal) gets the environment a newly
+opened console would, not the one the agent started with: the spawner runs
+`reg export` on `HKLM\SYSTEM\CurrentControlSet\Control\Session
+Manager\Environment` and `HKCU\Environment`, then builds it as Windows does at
+logon (`freshEnv`): the agent's own variables for what only logon sets
+(USERPROFILE, APPDATA, ...), then the machine's, then the user's, REG_EXPAND_SZ
+values expanded, the user's `Path` after the machine's, and the request's `env`
+last. So a program that winget or an installer just put on `PATH` runs at
+once, without restarting the agent. A variable deleted from the registry since
+logon is still set. `reg export` writes UTF-16, so names and values outside
+the console's code page survive. If the registry can't be read, the command
+gets the agent's own environment and the agent logs why.
+
+`exec` reads each output stream to its end but keeps only its first 256 KiB
+and last 768 KiB (`EXEC_KEEP`), with a line `… [N bytes left out] …` where
+the rest was, and `omittedBytes` in the response says how much each stream
+lost. The MCP `run` tool tells the model so. Agent version 15 has both.
 
 ### Terminals
 

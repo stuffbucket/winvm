@@ -12,7 +12,10 @@ export class FakeAgent {
   readCeiling = 1_900_000
   syncDelayMs = 0
   readonly reads: number[] = []
-  private readonly handles = new Map<number, { data: Buffer; pos: number }>()
+  private readonly handles = new Map<
+    number,
+    { readonly path: string; data: Buffer; pos: number }
+  >()
   private nextHandle = 1000
   connections = 0
   readonly path: string
@@ -43,12 +46,26 @@ export class FakeAgent {
     const a = (req.arguments ?? {}) as Record<string, unknown>
     switch (req.execute) {
       case "guest-file-open": {
-        const data = this.files.get(a.path as string)
+        const path = a.path as string
+        if (String(a.mode).startsWith("w"))
+          this.files.set(path, Buffer.alloc(0))
+        const data = this.files.get(path)
         if (data === undefined)
           return { error: { class: "GenericError", desc: "not found" } }
         this.nextHandle += 1
-        this.handles.set(this.nextHandle, { data, pos: 0 })
+        this.handles.set(this.nextHandle, { path, data, pos: 0 })
         return { return: this.nextHandle }
+      }
+      case "guest-file-write": {
+        const h = this.handles.get(a.handle as number)
+        if (h === undefined)
+          return { error: { class: "GenericError", desc: "bad handle" } }
+        h.data = Buffer.concat([
+          h.data,
+          Buffer.from(String(a["buf-b64"]), "base64"),
+        ])
+        this.files.set(h.path, h.data)
+        return { return: { count: h.data.length, eof: false } }
       }
       case "guest-file-read": {
         const h = this.handles.get(a.handle as number)

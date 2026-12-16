@@ -429,6 +429,22 @@ export async function qgaWriteFile(
   }
 }
 
+const ADMINS_AND_SYSTEM = "*S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F"
+
+export async function writeToken(sock: string, token: string): Promise<void> {
+  const file = `${WINDOWS_DIR}\\token`
+  const r = await qga.exec(sock, CMD, [
+    "/d",
+    "/c",
+    `mkdir ${WINDOWS_DIR} 2>nul & icacls ${WINDOWS_DIR} /inheritance:r /grant:r ${ADMINS_AND_SYSTEM} /q && if exist ${file} (icacls ${file} /setowner *S-1-5-32-544 /q && icacls ${file} /reset /q)`,
+  ])
+  if (r.exitcode !== 0)
+    throw new Error(
+      `could not limit the agent's directory to Administrators and SYSTEM: ${`${r.stdout}${r.stderr}`.trim()}`,
+    )
+  await qgaWriteFile(sock, file, new TextEncoder().encode(token))
+}
+
 /**
  * Serve one file to the guest at http://10.0.2.2:<port>/<secret>/<name> — slirp
  * maps 10.0.2.2 to the host's loopback — for as long as `fn` runs.
@@ -485,11 +501,7 @@ export async function install(
   ] as const) {
     await qgaWriteFile(p.qga, to, new Uint8Array(readFileSync(from)))
   }
-  await qgaWriteFile(
-    p.qga,
-    `${WINDOWS_DIR}\\token`,
-    new TextEncoder().encode(s.token),
-  )
+  await writeToken(p.qga, s.token)
   log(`staged in ${(performance.now() - t0).toFixed(0)} ms`)
 
   const script = async (extra: readonly string[]): Promise<qga.ExecResult> =>
@@ -560,11 +572,7 @@ export async function ensure(
   if (c === null) {
     try {
       const s = ensureState(p)
-      await qgaWriteFile(
-        p.qga,
-        `${WINDOWS_DIR}\\token`,
-        new TextEncoder().encode(s.token),
-      )
+      await writeToken(p.qga, s.token)
       const client = clientFor({ ...s, hostPort: await ensureForward(p) })
       const deadline = Date.now() + (o.waitMs ?? 15_000)
       for (;;) {

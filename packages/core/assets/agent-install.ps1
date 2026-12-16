@@ -8,6 +8,8 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+icacls $Dest /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" /q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "could not limit $Dest to Administrators and SYSTEM (icacls exit $LASTEXITCODE)" }
 $bun = Join-Path $Dest "bun.exe"
 $ris = Join-Path $Dest "runinsession.exe"
 
@@ -71,7 +73,9 @@ if ($found) {
 
 Copy-Item (Join-Path $Source "guestagent.ts") (Join-Path $Dest "guestagent.ts") -Force
 $token = Join-Path $Dest "token"
-if (Test-Path $token) { icacls $token /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" | Out-Null }
+if (Test-Path $token) { icacls $token /setowner "*S-1-5-32-544" /q | Out-Null }
+icacls "$Dest\*" /reset /t /c /q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "could not reset the ACLs in $Dest (icacls exit $LASTEXITCODE)" }
 
 $cs = Join-Path $Source "runinsession.cs"
 if (Test-Path $cs) {
