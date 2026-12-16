@@ -1,0 +1,54 @@
+[package]
+name = "tauri-plugin-native-notify"
+version = "0.1.0"
+description = "OS notifications through UNUserNotificationCenter on macOS"
+authors = ["stuffbucket"]
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Vendored from stuffbucket/maximal packages/tauri-plugin-native-notify at
+# commit d50ce176c06d5fe62adcb8a65e1cbfc16c36077b (the crate last changed in
+# c4390028635d1a6a7c251fb78e77781b1bf3fef4, maximal#754). MIT, see LICENSE.
+#
+# Changes from upstream:
+# - exact pins matching apps/viewer/src-tauri (the same objc2 family), so the
+#   viewer's Cargo.lock checksums cover this crate too;
+# - macOS only: other.rs reports Unavailable instead of linking
+#   tauri-plugin-notification, which winvm doesn't ship;
+# - the delegate class is WinvmNativeNotifyDelegate and the userInfo key is
+#   winvmTarget, so neither collides with Maximal's.
+#
+# Built only as a path dependency of apps/viewer/src-tauri, sharing its
+# Cargo.lock and target/; `cargo test -p tauri-plugin-native-notify` from
+# there runs these unit tests.
+
+[dependencies]
+tauri = { version = "=2.12.7", default-features = false }
+serde_json = "=1.0.157"
+tokio = { version = "=1.54.1", features = ["sync", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+objc2 = "=0.6.4"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "NSBundle",
+  "NSDictionary",
+  "NSError",
+  "NSObject",
+  "NSString",
+] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "bitflags",
+  "block2",
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationSettings",
+  "UNNotificationSound",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }

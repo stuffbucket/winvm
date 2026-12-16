@@ -29,6 +29,8 @@ tokio = { version = "=1.54.1", features = ["sync", "time"] }
 reqwest = { version = "=0.13.3", default-features = false, features = ["json"] }
 # reqwest comes with rustls but no crypto provider (the updater's features); agent.rs installs this one, as the updater does.
 rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
+# macOS notifications (src/notifications.rs): Maximal's plugin, vendored with its source commit in its Cargo.toml.
+tauri-plugin-native-notify = { path = "../../../vendor/tauri-plugin-native-notify", version = "=0.1.0" }
 
 # AppKit from Rust: the live-resize notifications (src/lib.rs), native
 # drag-out of guest files to Finder (src/dragout.rs), the quit hook that
