@@ -182,7 +182,7 @@ fn apply(
     }
     let mut all = read_all(file)?;
     if next.is_null() {
-        all.remove(SECTION);
+        all.shift_remove(SECTION);
     } else {
         all.insert(SECTION.into(), next.clone());
     }
@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(asked.take(), "allow it in winvm");
         assert_eq!(
             std::fs::read_to_string(dir.file()).unwrap(),
-            "{\n  \"agents\": {\n    \"winvm\": {\n      \"mcp\": \"interact\"\n    }\n  },\n  \"viewer.pauseOverlay\": false\n}\n"
+            "{\n  \"viewer.pauseOverlay\": false,\n  \"agents\": {\n    \"winvm\": {\n      \"mcp\": \"interact\"\n    }\n  }\n}\n"
         );
         assert!(!dir.0.read_dir().unwrap().any(|e| e
             .unwrap()
@@ -384,6 +384,45 @@ mod tests {
         let all: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.file()).unwrap()).unwrap();
         assert_eq!(all, json!({ "other": 1 }));
+    }
+
+    #[test]
+    fn writes_keep_the_file_order_like_the_cli() {
+        let dir = Dir::new("order");
+        std::fs::write(
+            dir.file(),
+            r#"{"zeta":{"b":1,"a":[{"y":true,"x":null}]},"agents":{"winvm":{"mcp":"full"}},"alpha":{"d":"x","c":{"f":1,"e":{}}}}"#,
+        )
+        .unwrap();
+        let read = || std::fs::read_to_string(dir.file()).unwrap();
+        let ok = |_: &str| Ok(());
+        apply(
+            &dir.file(),
+            &json!({ "winvm": { "mcp": "observe" } }),
+            None,
+            ok,
+        )
+        .unwrap();
+        assert_eq!(
+            read(),
+            "{\n  \"zeta\": {\n    \"b\": 1,\n    \"a\": [\n      {\n        \"y\": true,\n        \"x\": null\n      }\n    ]\n  },\n  \"agents\": {\n    \"winvm\": {\n      \"mcp\": \"observe\"\n    }\n  },\n  \"alpha\": {\n    \"d\": \"x\",\n    \"c\": {\n      \"f\": 1,\n      \"e\": {}\n    }\n  }\n}\n"
+        );
+        apply(&dir.file(), &Value::Null, None, ok).unwrap();
+        assert_eq!(
+            read(),
+            "{\n  \"zeta\": {\n    \"b\": 1,\n    \"a\": [\n      {\n        \"y\": true,\n        \"x\": null\n      }\n    ]\n  },\n  \"alpha\": {\n    \"d\": \"x\",\n    \"c\": {\n      \"f\": 1,\n      \"e\": {}\n    }\n  }\n}\n"
+        );
+        apply(
+            &dir.file(),
+            &json!({ "winvm": { "cua": "observe", "mcp": "full" } }),
+            Some("allow it in winvm"),
+            ok,
+        )
+        .unwrap();
+        assert_eq!(
+            read(),
+            "{\n  \"zeta\": {\n    \"b\": 1,\n    \"a\": [\n      {\n        \"y\": true,\n        \"x\": null\n      }\n    ]\n  },\n  \"alpha\": {\n    \"d\": \"x\",\n    \"c\": {\n      \"f\": 1,\n      \"e\": {}\n    }\n  },\n  \"agents\": {\n    \"winvm\": {\n      \"cua\": \"observe\",\n      \"mcp\": \"full\"\n    }\n  }\n}\n"
+        );
     }
 
     #[test]
