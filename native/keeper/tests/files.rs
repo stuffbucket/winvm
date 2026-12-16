@@ -19,6 +19,10 @@ struct Broker {
 
 impl Broker {
     fn start(settings: Option<&Value>) -> Self {
+        Self::start_with(settings, |_| {})
+    }
+
+    fn start_with(settings: Option<&Value>, prepare: impl FnOnce(&Path)) -> Self {
         let base = PathBuf::from(format!(
             "/private/tmp/wkf-{}-{}",
             std::process::id(),
@@ -39,6 +43,7 @@ impl Broker {
             fs::create_dir_all(&config).expect("create the config directory");
             fs::write(config.join("settings.json"), settings.to_string()).expect("write settings");
         }
+        prepare(&base);
         let keeper = Command::new(env!("CARGO_BIN_EXE_winvm-keeper"))
             .args(["run", "--dir"])
             .arg(&broker_dir)
@@ -204,12 +209,12 @@ fn writes_reads_lists_stats_and_makes_folders_in_the_transfer_folder() {
     let listed = broker.ask(&json!({ "op": "list", "root": "transfer", "path": "a/b" }));
     assert_eq!(
         listed["entries"],
-        json!([{ "name": "c.txt", "kind": "file", "size": 5 }])
+        json!([{ "name": "c.txt", "kind": "file", "size": 5, "links": 1 }])
     );
     let top = broker.ask(&json!({ "op": "list", "root": "transfer", "path": "" }));
     assert_eq!(
-        top["entries"][0],
-        json!({ "name": "a", "kind": "dir", "size": 0 })
+        (&top["entries"][0]["name"], &top["entries"][0]["kind"]),
+        (&json!("a"), &json!("dir"))
     );
 
     let stat = broker.ask(&json!({ "op": "stat", "root": "transfer", "path": "a/b/c.txt" }));
@@ -618,4 +623,132 @@ fn swapping_a_folder_for_a_symlink_mid_flight_never_reaches_outside() {
         .filter(|n| n.to_string_lossy().starts_with("pwn"))
         .collect();
     assert!(escaped.is_empty(), "{escaped:?}");
+}
+
+#[test]
+fn list_entries_carry_their_link_count() {
+    let broker = Broker::start(None);
+    assert_eq!(broker.write("transfer", "one", b"1")["ok"], true);
+    assert_eq!(broker.write("transfer", "two", b"2")["ok"], true);
+    fs::hard_link(
+        broker.transfer().join("two"),
+        broker.transfer().join("twin"),
+    )
+    .expect("link");
+    let listed = broker.ask(&json!({ "op": "list", "root": "transfer", "path": "" }));
+    let links: Vec<_> = listed["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| (e["name"].clone(), e["links"].clone()))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            (json!("one"), json!(1)),
+            (json!("twin"), json!(2)),
+            (json!("two"), json!(2)),
+        ]
+    );
+}
+
+#[test]
+fn stale_temp_files_named_in_the_journal_are_removed_at_start() {
+    let keeper = "home/winvm-state/instances/vm1/keeper";
+    let broker = Broker::start_with(
+        Some(&json!({ "agents": { "winvm": { "folders": [
+            { "path": "~/Shared", "ops": ["read"] },
+        ] } } })),
+        |base| {
+            let transfer = base.join("home/winvm-transfer/vm1");
+            fs::create_dir_all(transfer.join("sub")).expect("sub");
+            fs::create_dir_all(base.join("home/Shared")).expect("Shared");
+            for path in [
+                "winvm-transfer/vm1/.winvm-123-0.part",
+                "winvm-transfer/vm1/sub/.winvm-123-1.part",
+                "winvm-transfer/vm1/.winvm-123-2.part",
+                "winvm-transfer/vm1/.winvm-123-x.part",
+                "winvm-transfer/vm1/keep.txt",
+                "Shared/.winvm-123-3.part",
+            ] {
+                fs::write(base.join("home").join(path), "stale").expect("plant");
+            }
+            std::os::unix::fs::symlink(
+                base.join("outside/secret.txt"),
+                transfer.join(".winvm-123-4.part"),
+            )
+            .expect("symlink");
+            fs::write(
+                base.join(keeper).join("files-parts.json"),
+                json!([
+                    { "root": "transfer", "dir": [], "name": ".winvm-123-0.part" },
+                    { "root": "transfer", "dir": ["sub"], "name": ".winvm-123-1.part" },
+                    { "root": "transfer", "dir": [], "name": ".winvm-123-x.part" },
+                    { "root": "transfer", "dir": [], "name": "keep.txt" },
+                    { "root": "transfer", "dir": [], "name": ".winvm-123-4.part" },
+                    { "root": "~/Shared", "dir": [], "name": ".winvm-123-3.part" },
+                ])
+                .to_string(),
+            )
+            .expect("journal");
+        },
+    );
+    let home = broker.home();
+    assert!(!broker.transfer().join(".winvm-123-0.part").exists());
+    assert!(!broker.transfer().join("sub/.winvm-123-1.part").exists());
+    for kept in [
+        "winvm-transfer/vm1/.winvm-123-2.part",
+        "winvm-transfer/vm1/.winvm-123-x.part",
+        "winvm-transfer/vm1/keep.txt",
+        "Shared/.winvm-123-3.part",
+    ] {
+        assert!(home.join(kept).exists(), "{kept}");
+    }
+    assert!(broker
+        .transfer()
+        .join(".winvm-123-4.part")
+        .symlink_metadata()
+        .is_ok());
+    assert!(broker.base.join("outside/secret.txt").exists());
+    let journal = broker.base.join(keeper).join("files-parts.json");
+    assert!(!journal.exists());
+
+    let stream = broker.connect();
+    writeln!(
+        &stream,
+        "{}",
+        json!({ "op": "write", "root": "transfer", "path": "sub/slow.bin", "size": 4 })
+    )
+    .expect("header");
+    let mut reader = BufReader::new(&stream);
+    assert_eq!(line(&mut reader)["ready"], true);
+    let pending: Value =
+        serde_json::from_slice(&fs::read(&journal).expect("the journal")).expect("JSON");
+    let name = pending[0]["name"].as_str().expect("a temp name");
+    assert_eq!(
+        (&pending[0]["root"], &pending[0]["dir"]),
+        (&json!("transfer"), &json!(["sub"]))
+    );
+    assert!(broker.transfer().join("sub").join(name).is_file());
+    assert_eq!(
+        fs::metadata(&journal)
+            .expect("journal")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    (&stream).write_all(b"done").expect("body");
+    assert_eq!(line(&mut reader)["ok"], true);
+    assert!(!journal.exists());
+}
+
+#[test]
+fn a_malformed_journal_is_ignored_and_removed() {
+    let keeper = "home/winvm-state/instances/vm1/keeper";
+    let broker = Broker::start_with(None, |base| {
+        fs::write(base.join(keeper).join("files-parts.json"), "{").expect("journal");
+    });
+    assert!(!broker.base.join(keeper).join("files-parts.json").exists());
+    assert_eq!(broker.write("transfer", "x.txt", b"x")["ok"], true);
 }

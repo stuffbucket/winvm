@@ -1,14 +1,15 @@
 use std::fs as stdfs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt as _, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, Metadata, OpenOptions, OpenOptionsExt as _};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::policy::{self, Access, Base};
@@ -16,6 +17,7 @@ use crate::sock::same_user;
 use crate::PROTOCOL;
 
 pub const SOCKET: &str = "files.sock";
+const JOURNAL: &str = "files-parts.json";
 
 const MAX_HEADER_BYTES: u64 = 64 * 1024;
 const MAX_PATH_BYTES: usize = 1024;
@@ -33,10 +35,29 @@ pub struct Context {
     instance: Option<String>,
     settings: PathBuf,
     denied: Vec<PathBuf>,
+    journal: Journal,
 }
 
 pub struct Listening {
     path: PathBuf,
+    busy: Arc<AtomicUsize>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Part {
+    root: String,
+    dir: Vec<String>,
+    name: String,
+}
+
+struct Journal {
+    path: PathBuf,
+    parts: Mutex<Vec<Part>>,
+}
+
+struct Pending<'a> {
+    journal: &'a Journal,
+    name: String,
 }
 
 struct Refusal {
@@ -153,7 +174,100 @@ impl Context {
             instance: Some(instance.to_owned()).filter(|i| policy::valid_instance(i)),
             settings,
             denied,
+            journal: Journal {
+                path: dir.join(JOURNAL),
+                parts: Mutex::new(Vec::new()),
+            },
         }
+    }
+}
+
+impl Journal {
+    fn save(&self, parts: &[Part]) -> io::Result<()> {
+        if parts.is_empty() {
+            return match stdfs::remove_file(&self.path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        let temp = self.path.with_extension("json.part");
+        let _ = stdfs::remove_file(&temp);
+        let mut file = stdfs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(&serde_json::to_vec(parts).map_err(io::Error::other)?)?;
+        stdfs::rename(&temp, &self.path)
+    }
+
+    fn change(&self, edit: impl FnOnce(&mut Vec<Part>)) {
+        let mut parts = self
+            .parts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        edit(&mut parts);
+        if let Err(e) = self.save(&parts) {
+            eprintln!("winvm-keeper: {}: {e}", self.path.display());
+        }
+    }
+
+    fn add(&self, root: &str, dir: &[String], name: String) -> Pending<'_> {
+        self.change(|parts| {
+            parts.push(Part {
+                root: root.to_owned(),
+                dir: dir.to_vec(),
+                name: name.clone(),
+            });
+        });
+        Pending {
+            journal: self,
+            name,
+        }
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        self.journal
+            .change(|parts| parts.retain(|p| p.name != self.name));
+    }
+}
+
+fn temp_name(name: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix(".winvm-")
+        .and_then(|rest| rest.strip_suffix(".part"))
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(pid, n)| digits(pid) && digits(n))
+}
+
+fn remove_stale(context: &Context, part: &Part, denied: &[(u64, u64)]) -> Option<()> {
+    if !temp_name(&part.name) || part.dir.iter().any(|p| safe_name(p).is_err()) {
+        return None;
+    }
+    let (root, rest) = open(context, &part.root, &part.dir, Access::Write, false, denied).ok()?;
+    let dir = walk(root, &rest, false, denied).ok()?;
+    let m = dir.symlink_metadata(&part.name).ok()?;
+    if !m.is_file() || m.file_type().is_symlink() {
+        return None;
+    }
+    dir.remove_file(&part.name).ok()
+}
+
+fn sweep(context: &Context) {
+    let path = &context.journal.path;
+    let Ok(text) = stdfs::read(path) else {
+        return;
+    };
+    if let Ok(parts) = serde_json::from_slice::<Vec<Part>>(&text) {
+        let denied = denied_ids(context);
+        for part in &parts {
+            let _ = remove_stale(context, part, &denied);
+        }
+    }
+    if let Err(e) = stdfs::remove_file(path) {
+        eprintln!("winvm-keeper: {}: {e}", path.display());
     }
 }
 
@@ -164,13 +278,20 @@ impl Listening {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
+        sweep(&context);
         let listener = UnixListener::bind(&path)?;
         stdfs::set_permissions(&path, stdfs::Permissions::from_mode(0o600))?;
         let context = Arc::new(context);
+        let busy = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&busy);
         std::thread::Builder::new()
             .name("files".to_owned())
-            .spawn(move || accept_loop(&listener, &context))?;
-        Ok(Self { path })
+            .spawn(move || accept_loop(&listener, &context, &counter))?;
+        Ok(Self { path, busy })
+    }
+
+    pub fn active(&self) -> bool {
+        self.busy.load(Ordering::SeqCst) > 0
     }
 }
 
@@ -188,8 +309,7 @@ impl Drop for Slot {
     }
 }
 
-fn accept_loop(listener: &UnixListener, context: &Arc<Context>) {
-    let busy = Arc::new(AtomicUsize::new(0));
+fn accept_loop(listener: &UnixListener, context: &Arc<Context>, busy: &Arc<AtomicUsize>) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         if !same_user(&stream) {
@@ -204,7 +324,7 @@ fn accept_loop(listener: &UnixListener, context: &Arc<Context>) {
             );
             continue;
         }
-        let slot = Slot(Arc::clone(&busy));
+        let slot = Slot(Arc::clone(busy));
         let context = Arc::clone(context);
         let spawned = std::thread::Builder::new()
             .name("files-op".to_owned())
@@ -399,9 +519,12 @@ fn walk(dir: Dir, parts: &[String], create: bool, denied: &[(u64, u64)]) -> Outc
     Ok(dir)
 }
 
-fn open_root(
+fn open(
     context: &Context,
-    request: &Request,
+    root: &str,
+    parts: &[String],
+    access: Access,
+    create: bool,
     denied: &[(u64, u64)],
 ) -> Outcome<(Dir, Vec<String>)> {
     let (Some(home), Some(instance)) = (&context.home, &context.instance) else {
@@ -412,12 +535,7 @@ fn open_root(
             "{e}; agents can't reach any Mac folder until it's fixed"
         ))
     })?;
-    let access = match request.op {
-        Op::Read | Op::List | Op::Stat => Access::Read,
-        Op::Write | Op::Mkdir => Access::Write,
-    };
-    let resolved =
-        policy::resolve(&rules, &request.root, &request.parts, access).map_err(refused)?;
+    let resolved = policy::resolve(&rules, root, parts, access).map_err(refused)?;
     let base = match resolved.base {
         Base::Home => home.as_path(),
         Base::Volumes => Path::new("/Volumes"),
@@ -425,8 +543,25 @@ fn open_root(
     let base = Dir::open_ambient_dir(base, cap_std::ambient_authority())
         .map_err(|e| failed(&base.display().to_string(), &e))?;
     check_dir(&base, "the base folder", denied)?;
-    let root = walk(base, resolved.root, resolved.rule.built_in, denied)?;
+    let root = walk(
+        base,
+        resolved.root,
+        create && resolved.rule.built_in,
+        denied,
+    )?;
     Ok((root, resolved.rest))
+}
+
+fn open_root(
+    context: &Context,
+    request: &Request,
+    denied: &[(u64, u64)],
+) -> Outcome<(Dir, Vec<String>)> {
+    let access = match request.op {
+        Op::Read | Op::List | Op::Stat => Access::Read,
+        Op::Write | Op::Mkdir => Access::Write,
+    };
+    open(context, &request.root, &request.parts, access, true, denied)
 }
 
 fn split(parts: &[String]) -> (&[String], &str) {
@@ -472,15 +607,7 @@ fn run(
     let (root, rest) = open_root(context, request, &denied)?;
     match request.op {
         Op::Read => read(&root, &rest, &denied, stream).map(|()| None),
-        Op::Write => write(
-            &root,
-            &rest,
-            request.size.unwrap_or(0),
-            &denied,
-            body,
-            stream,
-        )
-        .map(Some),
+        Op::Write => write(&root, &rest, request, context, &denied, body, stream).map(Some),
         Op::List => list(&walk(root, &rest, false, &denied)?).map(Some),
         Op::Mkdir => walk(root, &rest, true, &denied).map(|_| Some(json!({ "ok": true }))),
         Op::Stat => stat(&root, &rest, &denied).map(Some),
@@ -537,7 +664,8 @@ fn existing_target(dir: &Dir, leaf: &str, denied: &[(u64, u64)]) -> Outcome<()> 
 fn write(
     root: &Dir,
     rest: &[String],
-    size: u64,
+    request: &Request,
+    context: &Context,
     denied: &[(u64, u64)],
     body: &mut impl Read,
     stream: &UnixStream,
@@ -555,6 +683,10 @@ fn write(
         std::process::id(),
         TEMP.fetch_add(1, Ordering::SeqCst)
     );
+    let size = request.size.unwrap_or(0);
+    let _pending = context
+        .journal
+        .add(&request.root, split(&request.parts).0, temp.clone());
     let mut options = OpenOptions::new();
     options
         .write(true)
@@ -600,7 +732,7 @@ fn list(dir: &Dir) -> Outcome<Value> {
             continue;
         };
         let size = if m.is_file() { m.len() } else { 0 };
-        entries.push(json!({ "name": name, "kind": kind(&m), "size": size }));
+        entries.push(json!({ "name": name, "kind": kind(&m), "size": size, "links": m.nlink() }));
     }
     entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Ok(json!({ "ok": true, "entries": entries, "truncated": truncated }))
